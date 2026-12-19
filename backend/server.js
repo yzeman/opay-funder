@@ -15,7 +15,7 @@ const supabase = createClient(
     process.env.SUPABASE_SERVICE_KEY
 );
 
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
+
 const crypto = require('crypto');
 const FLW_CLIENT_ID = process.env.FLW_CLIENT_ID;
 const FLW_CLIENT_SECRET = process.env.FLW_CLIENT_SECRET;
