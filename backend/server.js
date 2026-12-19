@@ -60,7 +60,7 @@ async function createFlutterwaveOrder({ email, amount, reference, billing, descr
             tx_ref: reference,
             amount: Number(amount),
             currency: 'NGN',
-            redirect_url: `${FRONTEND_URL}/${callbackPath}`,
+            redirect_url: `${FRONTEND_URL}/${callbackPath}?reference=${encodeURIComponent(reference)}`,
             customer: { email: customer.email, name: fullName, phone_number: `+234${customer.phone.number}` },
             customizations: { title: 'OPay Funder', description },
             meta
