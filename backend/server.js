@@ -1381,7 +1381,7 @@ app.get('/health', (req, res) => {
     res.status(200).json({ 
         status: 'healthy',
         timestamp: new Date().toISOString(),
-        paystack_configured: !!PAYSTACK_SECRET_KEY
+        flutterwave_configured: isFlutterwaveConfigured(), payment_gateway: isFlutterwaveConfigured() ? 'flutterwave_v4' : 'not_configured'
     });
 });
 
