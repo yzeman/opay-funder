@@ -837,12 +837,15 @@ app.post('/api/sms-tokens/initialize-purchase', async (req, res) => {
         normalizeBilling(billing, email);
         const { error } = await supabase.from('payment_transactions').insert({ email: String(email).trim().toLowerCase(), payment_type: 'sms_tokens', package_tokens: Number(tokens), amount: Number(amount), currency: 'NGN', reference, status: 'pending' });
         if (error) throw error;
+        const { error: legacyError } = await supabase.from('sms_token_transactions').insert({ email: String(email).trim().toLowerCase(), package_tokens: Number(tokens), amount_paid: Number(amount), reference, status: 'pending' });
+        if (legacyError) throw legacyError;
         const order = await createFlutterwaveOrder({ email, amount, reference, billing, description: `OPay Funder SMS alert tokens - ${tokens}`, meta: { payment_type: 'sms_tokens', tokens: Number(tokens) }, callbackPath: 'sms-callback.html' });
         const { error: updateError } = await supabase.from('payment_transactions').update({ flw_order_id: order.orderId, updated_at: new Date().toISOString() }).eq('reference', reference);
         if (updateError) throw updateError;
         return res.json({ success: true, authorization_url: order.authorizationUrl, reference });
     } catch (error) {
         await supabase.from('payment_transactions').update({ status: 'failed', updated_at: new Date().toISOString() }).eq('reference', reference);
+        await supabase.from('sms_token_transactions').update({ status: 'failed', updated_at: new Date().toISOString() }).eq('reference', reference);
         console.error('Flutterwave SMS token init error:', error.message);
         return res.status(400).json({ success: false, message: error.message || 'Could not initialize payment' });
     }
