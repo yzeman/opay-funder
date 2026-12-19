@@ -114,15 +114,15 @@
         .help-close-btn:active { transform: scale(0.98); background: #e8eaed; }
         .recent-transactions-card { background: white; margin: 0 16px 16px; border-radius: 20px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
         .recent-title { font-size: 14px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px; }
-        .recent-item-dash { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f0f0f0; cursor: pointer; }
+        .recent-item-dash { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; box-sizing: border-box; padding: 10px 0; border-bottom: 1px solid #f0f0f0; cursor: pointer; }
         .recent-item-dash:last-child { border-bottom: none; }
-        .recent-info-dash { display: flex; align-items: center; gap: 12px; }
-        .recent-icon-dash { width: 36px; height: 36px; background: #f0fdf4; border-radius: 18px; display: flex; align-items: center; justify-content: center; }
+        .recent-info-dash { display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+        .recent-icon-dash { width: 36px; height: 36px; flex: 0 0 36px; background: #f0fdf4; border-radius: 18px; display: flex; align-items: center; justify-content: center; }
         .recent-icon-dash i { font-size: 16px; color: #00B875; }
-        .recent-details-dash { flex: 1; }
-        .recent-name-dash { font-size: 13px; font-weight: 600; color: #1a1a1a; }
-        .recent-date-dash { font-size: 10px; color: #999; }
-        .recent-amount-dash { font-size: 13px; font-weight: 600; color: #1a1a1a; }
+        .recent-details-dash { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+        .recent-name-dash { font-size: 13px; font-weight: 600; color: #1a1a1a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .recent-date-dash { font-size: 10px; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .recent-amount-dash { flex: 0 0 auto; white-space: nowrap; font-size: 13px; font-weight: 600; color: #1a1a1a; text-align: right; }
         .view-more { text-align: center; margin-top: 10px; padding-top: 8px; font-size: 12px; color: #00B875; cursor: pointer; }
     </style>
 </head>
