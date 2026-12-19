@@ -440,7 +440,7 @@
                     </div>
                     <div class="summary-row">
                         <span class="summary-label">Payment Method</span>
-                        <span class="summary-value">Paystack</span>
+                        <span class="summary-value">Flutterwave</span>
                     </div>
                 </div>
 
@@ -489,6 +489,44 @@
             });
         }
 
+
+        async function collectFlutterwaveBillingDetails() {
+            const result = await Swal.fire({
+                title: 'Billing details',
+                html: `
+                    <input id="flw-first" class="swal2-input" placeholder="First name" autocomplete="given-name">
+                    <input id="flw-last" class="swal2-input" placeholder="Last name" autocomplete="family-name">
+                    <input id="flw-phone" class="swal2-input" placeholder="Nigerian phone number" inputmode="tel" autocomplete="tel">
+                    <input id="flw-address" class="swal2-input" placeholder="Street address" autocomplete="street-address">
+                    <input id="flw-city" class="swal2-input" placeholder="City">
+                    <input id="flw-state" class="swal2-input" placeholder="State">
+                    <input id="flw-postal" class="swal2-input" placeholder="Postal code" inputmode="numeric">
+                    <p style="font-size:12px;color:#777;margin:10px 18px 0">Required by Flutterwave for secure card checkout. Country: Nigeria.</p>`,
+                confirmButtonText: 'Continue to secure payment',
+                confirmButtonColor: '#00B875',
+                showCancelButton: true,
+                preConfirm: () => {
+                    const value = {
+                        first_name: document.getElementById('flw-first').value.trim(),
+                        last_name: document.getElementById('flw-last').value.trim(),
+                        phone: document.getElementById('flw-phone').value.trim(),
+                        address: document.getElementById('flw-address').value.trim(),
+                        city: document.getElementById('flw-city').value.trim(),
+                        state: document.getElementById('flw-state').value.trim(),
+                        postal_code: document.getElementById('flw-postal').value.trim()
+                    };
+                    const phone = value.phone.replace(/\\D/g, '').replace(/^0(?=\\d{10}$)/, '');
+                    if (Object.values(value).some(v => !v) || !/^\\d{7,10}$/.test(phone)) {
+                        Swal.showValidationMessage('Complete every field and enter a valid Nigerian phone number.');
+                        return false;
+                    }
+                    value.phone = phone;
+                    return value;
+                }
+            });
+            return result.isConfirmed ? result.value : null;
+        }
+
         function showConfirmationModal(plan, tier, price, planName) {
             pendingPlan = { plan, tier, price, planName };
             
@@ -517,6 +555,8 @@
                 return;
             }
             
+            const billing = await collectFlutterwaveBillingDetails();
+            if (!billing) return;
             hideConfirmationModal();
             showLoading(true);
             
@@ -531,7 +571,8 @@
                         email: currentUser.email,
                         amount: pendingPlan.price,
                         plan: pendingPlan.plan,
-                        tier: pendingPlan.tier
+                        tier: pendingPlan.tier,
+                        billing
                     })
                 });
                 
@@ -692,7 +733,7 @@
                         <i class="fas fa-university"></i>
                     </div>
                     <div style="font-size: 11px; color: #888; margin-top: 12px;">
-                        Payments are processed securely via Paystack
+                        Payments are processed securely via Flutterwave
                     </div>
                 </div>
             `;
