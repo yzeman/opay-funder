@@ -851,7 +851,7 @@
             payBtn.disabled = true;
             payBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Please wait...';
             const billing = await collectFlutterwaveBillingDetails();
-            if (!billing) { payBtn.disabled = false; payBtn.textContent = 'Select a package'; return; }
+            if (!billing) { payBtn.disabled = false; payBtn.textContent = `Pay ₦${picked.price.toLocaleString()} for ${picked.tokens} tokens`; return; }
             try {
                 const r = await fetch(`${BACKEND_URL}/api/sms-tokens/initialize-purchase`, {
                     method: 'POST',
