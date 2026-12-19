@@ -498,14 +498,10 @@
         async function collectFlutterwaveBillingDetails() {
             const profile = currentProfile || {};
             const storedName = String(profile.account_name || profile.nickname || currentUser?.full_name || currentUser?.name || '').trim();
-            const nameParts = storedName.split(/\\s+/).filter(Boolean);
-            const firstName = nameParts.shift() || '';
-            const lastName = nameParts.join(' ');
             const result = await Swal.fire({
                 title: 'Billing details',
                 html: `
-                    <input id="flw-first" class="swal2-input" placeholder="First name" autocomplete="given-name" value="${billingInputValue(firstName)}">
-                    <input id="flw-last" class="swal2-input" placeholder="Last name" autocomplete="family-name" value="${billingInputValue(lastName)}">
+                    <input id="flw-full-name" class="swal2-input" placeholder="Full name" autocomplete="name" value="${billingInputValue(storedName)}">
                     <input id="flw-phone" class="swal2-input" placeholder="Nigerian phone number" inputmode="tel" autocomplete="tel" value="${billingInputValue(profile.phone_number || currentUser?.phone_number || '')}">
                     <input id="flw-address" class="swal2-input" placeholder="Street address" autocomplete="street-address" value="${billingInputValue(profile.address || currentUser?.address || '')}">
                     <input id="flw-city" class="swal2-input" placeholder="City" value="${billingInputValue(profile.city || '')}">
@@ -517,8 +513,7 @@
                 showCancelButton: true,
                 preConfirm: () => {
                     const value = {
-                        first_name: document.getElementById('flw-first').value.trim(),
-                        last_name: document.getElementById('flw-last').value.trim(),
+                        full_name: document.getElementById('flw-full-name').value.trim(),
                         phone: document.getElementById('flw-phone').value.trim(),
                         address: document.getElementById('flw-address').value.trim(),
                         city: document.getElementById('flw-city').value.trim(),
