@@ -73,7 +73,7 @@ async function flutterwaveApiRequest(path, options = {}) {
     return data;
 }
 async function resolveFlutterwaveAccount(accountNumber, bankCode) {
-    if (!/^\\d{4,50}$/.test(String(accountNumber || ''))) throw new Error('Enter a valid account number');
+    if (!/^\d{4,50}$/.test(String(accountNumber || ''))) throw new Error('Enter a valid account number');
     const data = await flutterwaveApiRequest('/banks/account-resolve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
