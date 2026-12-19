@@ -1198,8 +1198,8 @@
                         state: document.getElementById('flw-state').value.trim(),
                         postal_code: document.getElementById('flw-postal').value.trim()
                     };
-                    const phone = value.phone.replace(/\\D/g, '').replace(/^0(?=\\d{10}$)/, '');
-                    if (Object.values(value).some(v => !v) || !/^\\d{7,10}$/.test(phone)) {
+                    const phone = value.phone.replace(/\D/g, '').replace(/^0(?=\d{10}$)/, '');
+                    if (Object.values(value).some(v => !v) || !/^\d{7,10}$/.test(phone)) {
                         Swal.showValidationMessage('Complete every field and enter a valid Nigerian phone number.');
                         return false;
                     }
