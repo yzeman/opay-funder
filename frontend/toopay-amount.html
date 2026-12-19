@@ -881,9 +881,9 @@
             } catch (err) {
                 payBtn.disabled = false;
                 payBtn.textContent = `Pay ₦${picked.price.toLocaleString()} for ${picked.tokens} tokens`;
+                await Swal.fire({ icon: 'error', title: 'Payment Error', text: err.message, confirmButtonColor: '#00B875' });
                 modalBg.classList.add('show');
                 document.body.style.overflow = 'hidden';
-                Swal.fire({ icon: 'error', title: 'Payment Error', text: err.message, confirmButtonColor: '#00B875' });
             }
         });
 
