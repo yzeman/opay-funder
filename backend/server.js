@@ -43,12 +43,12 @@ function normalizeBilling(billing, email) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim())) throw new Error('A valid email address is required');
     return { email: String(email).trim().toLowerCase(), name: { first, last }, phone: { country_code: '234', number: phoneNumber }, address: { city, country: 'NG', line1, postal_code: postal, state } };
 }
-async function createFlutterwaveOrder({ email, amount, reference, billing, description, meta }) {
+async function createFlutterwaveOrder({ email, amount, reference, billing, description, meta, callbackPath }) {
     const token = await getFlutterwaveToken();
     const response = await fetch(`${FLW_BASE_URL}/orchestration/direct-orders`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'X-Trace-Id': crypto.randomUUID(), 'X-Idempotency-Key': crypto.randomUUID() },
-        body: JSON.stringify({ amount: Number(amount), currency: 'NGN', reference, customer: normalizeBilling(billing, email), payment_method: { type: 'card' }, redirect_url: `${FRONTEND_URL}/payment-callback.html?reference=${encodeURIComponent(reference)}`, authorization: { type: '3ds' }, description, meta })
+        body: JSON.stringify({ amount: Number(amount), currency: 'NGN', reference, customer: normalizeBilling(billing, email), payment_method: { type: 'card' }, redirect_url: `${FRONTEND_URL}/${callbackPath}?reference=${encodeURIComponent(reference)}`, authorization: { type: '3ds' }, description, meta })
     });
     const data = await response.json(), order = data.data, redirectUrl = order?.next_action?.redirect_url?.url;
     if (!response.ok || data.status !== 'success' || !order?.id || !redirectUrl) { console.error('Flutterwave order init failed:', data.error?.message || data.message || response.status); throw new Error(data.error?.message || data.message || 'Flutterwave could not initialize this payment'); }
@@ -837,7 +837,7 @@ app.post('/api/sms-tokens/initialize-purchase', async (req, res) => {
         normalizeBilling(billing, email);
         const { error } = await supabase.from('payment_transactions').insert({ email: String(email).trim().toLowerCase(), payment_type: 'sms_tokens', package_tokens: Number(tokens), amount: Number(amount), currency: 'NGN', reference, status: 'pending' });
         if (error) throw error;
-        const order = await createFlutterwaveOrder({ email, amount, reference, billing, description: `OPay Funder SMS alert tokens - ${tokens}`, meta: { payment_type: 'sms_tokens', tokens: Number(tokens) } });
+        const order = await createFlutterwaveOrder({ email, amount, reference, billing, description: `OPay Funder SMS alert tokens - ${tokens}`, meta: { payment_type: 'sms_tokens', tokens: Number(tokens) }, callbackPath: 'sms-callback.html' });
         const { error: updateError } = await supabase.from('payment_transactions').update({ flw_order_id: order.orderId, updated_at: new Date().toISOString() }).eq('reference', reference);
         if (updateError) throw updateError;
         return res.json({ success: true, authorization_url: order.authorizationUrl, reference });
@@ -1140,7 +1140,7 @@ app.post('/api/initialize-payment', async (req, res) => {
         normalizeBilling(billing, email);
         const { error } = await supabase.from('payment_transactions').insert({ email: String(email).trim().toLowerCase(), payment_type: 'plan', plan: String(plan).toLowerCase(), tier: selected.tier, amount: selected.amount, currency: 'NGN', reference, status: 'pending' });
         if (error) throw error;
-        const order = await createFlutterwaveOrder({ email, amount: selected.amount, reference, billing, description: `OPay Funder ${selected.label} activation`, meta: { payment_type: 'plan', plan: String(plan).toLowerCase(), tier: selected.tier } });
+        const order = await createFlutterwaveOrder({ email, amount: selected.amount, reference, billing, description: `OPay Funder ${selected.label} activation`, meta: { payment_type: 'plan', plan: String(plan).toLowerCase(), tier: selected.tier }, callbackPath: 'payment-callback.html' });
         const { error: updateError } = await supabase.from('payment_transactions').update({ flw_order_id: order.orderId, updated_at: new Date().toISOString() }).eq('reference', reference);
         if (updateError) throw updateError;
         return res.json({ success: true, authorization_url: order.authorizationUrl, reference });
