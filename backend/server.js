@@ -54,6 +54,34 @@ async function createFlutterwaveOrder({ email, amount, reference, billing, descr
     if (!response.ok || data.status !== 'success' || !order?.id || !redirectUrl) { console.error('Flutterwave order init failed:', data.error?.message || data.message || response.status); throw new Error(data.error?.message || data.message || 'Flutterwave could not initialize this payment'); }
     return { orderId: order.id, authorizationUrl: redirectUrl };
 }
+
+async function flutterwaveApiRequest(path, options = {}) {
+    const token = await getFlutterwaveToken();
+    const response = await fetch(`${FLW_BASE_URL}${path}`, {
+        ...options,
+        headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+            ...(options.headers || {}),
+            'X-Trace-Id': crypto.randomUUID()
+        }
+    });
+    const data = await response.json();
+    if (!response.ok || data.status !== 'success') {
+        throw new Error(data.error?.message || data.message || 'Flutterwave request failed');
+    }
+    return data;
+}
+async function resolveFlutterwaveAccount(accountNumber, bankCode) {
+    if (!/^\\d{4,50}$/.test(String(accountNumber || ''))) throw new Error('Enter a valid account number');
+    const data = await flutterwaveApiRequest('/banks/account-resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currency: 'NGN', account: { code: String(bankCode), number: String(accountNumber) } })
+    });
+    return data.data;
+}
+
 async function fetchFlutterwaveOrder(orderId) {
     const token = await getFlutterwaveToken();
     const response = await fetch(`${FLW_BASE_URL}/orders/${encodeURIComponent(orderId)}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'X-Trace-Id': crypto.randomUUID() } });
@@ -242,59 +270,18 @@ app.post('/api/get-user-by-account', async (req, res) => {
     }
 });
 
-// ============ RESOLVE ACCOUNT NAME ============
+// ============ RESOLVE ACCOUNT NAME (FLUTTERWAVE V4) ============
 app.post('/api/resolve-account', async (req, res) => {
-    console.log('📞 Resolve account:', req.body.account_number, 'Bank Code:', req.body.bank_code);
     const { account_number, bank_code } = req.body;
-    
-    let bankCode;
-    
-    if (bank_code === 'opay' || bank_code === 'OPay' || bank_code === 'OPay Digital Bank') {
-        bankCode = '999992';
-    } else if (bank_code === 'moniepoint') {
-        bankCode = '999991';
-    } else if (bank_code === 'palmpay') {
-        bankCode = '999993';
-    } else if (bank_code === 'paga') {
-        bankCode = '999994';
-    } else if (bank_code === 'kuda') {
-        bankCode = '999995';
-    } else if (bank_code) {
-        bankCode = bank_code;
-    } else {
-        bankCode = '999992';
-    }
-    
-    console.log('Using bank code:', bankCode);
-    
+    const aliases = { opay: '999992', 'OPay': '999992', 'OPay Digital Bank': '999992', moniepoint: '999991', palmpay: '999993', paga: '999994', kuda: '999995' };
+    const code = aliases[bank_code] || bank_code || '999992';
     try {
-        const response = await fetch(`https://api.paystack.co/bank/resolve?account_number=${account_number}&bank_code=${bankCode}`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        console.log('Paystack response:', data.status ? 'Success' : 'Failed - ' + data.message);
-        
-        if (data.status) {
-            res.json({
-                success: true,
-                account_name: data.data.account_name,
-                account_number: data.data.account_number,
-                bank_name: data.data.bank_name
-            });
-        } else {
-            res.json({
-                success: false,
-                message: data.message || 'Account not found'
-            });
-        }
+        const data = await resolveFlutterwaveAccount(account_number, code);
+        const bank = Object.keys(BANK_CODES).find(name => BANK_CODES[name] === code) || DIGITAL_WALLETS.find(item => item.code === code)?.name || '';
+        return res.json({ success: true, account_name: data.account_name, account_number: data.account_number, bank_name: bank });
     } catch (error) {
-        console.error('API Error:', error);
-        res.json({ success: false, message: 'Network error' });
+        console.error('Flutterwave account resolve error:', error.message);
+        return res.status(400).json({ success: false, message: error.message || 'Account not found' });
     }
 });
 
@@ -360,52 +347,17 @@ const DIGITAL_WALLETS = [
     { code: '999999', name: 'FairMoney', logo: 'https://fairmoney.ng/logo.png' }
 ];
 
-// ============ GET ALL BANKS ============
+// ============ GET ALL BANKS (FLUTTERWAVE V4) ============
 app.get('/api/banks', async (req, res) => {
     try {
-        const response = await fetch('https://api.paystack.co/bank', {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        
-        if (data.status) {
-            const traditionalBanks = data.data
-                .filter(bank => bank.country === 'Nigeria')
-                .map(bank => ({
-                    code: bank.code,
-                    name: bank.name,
-                    type: 'traditional'
-                }));
-            
-            const digitalWalletsFormatted = DIGITAL_WALLETS.map(wallet => ({
-                code: wallet.code,
-                name: wallet.name,
-                type: 'digital'
-            }));
-            
-            const allBanks = [...traditionalBanks, ...digitalWalletsFormatted];
-            
-            res.json({ success: true, banks: allBanks });
-        } else {
-            const digitalWalletsFormatted = DIGITAL_WALLETS.map(wallet => ({
-                code: wallet.code,
-                name: wallet.name,
-                type: 'digital'
-            }));
-            res.json({ success: true, banks: digitalWalletsFormatted });
-        }
+        const data = await flutterwaveApiRequest('/banks?country=NG', { method: 'GET' });
+        const traditionalBanks = (data.data || []).map(bank => ({ code: bank.code, name: bank.name, type: 'traditional' }));
+        const knownCodes = new Set(traditionalBanks.map(bank => bank.code));
+        const digitalWalletsFormatted = DIGITAL_WALLETS.filter(wallet => !knownCodes.has(wallet.code)).map(wallet => ({ code: wallet.code, name: wallet.name, type: 'digital' }));
+        return res.json({ success: true, banks: [...traditionalBanks, ...digitalWalletsFormatted] });
     } catch (error) {
-        const digitalWalletsFormatted = DIGITAL_WALLETS.map(wallet => ({
-            code: wallet.code,
-            name: wallet.name,
-            type: 'digital'
-        }));
-        res.json({ success: true, banks: digitalWalletsFormatted });
+        console.error('Flutterwave bank list error:', error.message);
+        return res.status(503).json({ success: false, message: 'Could not retrieve banks right now' });
     }
 });
 
@@ -1264,114 +1216,23 @@ app.post('/api/flutterwave-webhook', async (req, res) => {
 // Verify activation code (hidden from frontend)
 const KUDA_ACTIVATION_CODE = "kkudderfunds";
 
-// Resolve account name using Paystack
+// Resolve account name using Flutterwave v4
 app.post('/api/kuda/resolve-account', async (req, res) => {
     const { account_number, bank_code } = req.body;
-    
-    console.log('🔍 Kuda resolve account:', account_number, 'Bank Code:', bank_code);
-    
-    // Map bank names to Paystack bank codes
-    const bankCodeMap = {
-        'Access Bank': '044',
-        'Ecobank': '050',
-        'First Bank': '011',
-        'GT Bank': '058',
-        'Keystone Bank': '082',
-        'Kuda': '999992',
-        'Moniepoint': '999991',
-        'Opay': '999992',
-        'Paga': '999994',
-        'Palmpay': '999993',
-        'Polaris Bank': '076',
-        'Sterling Bank': '232',
-        'UBA': '033',
-        'Union Bank': '032',
-        'Wema Bank': '035',
-        'Zenith Bank': '057'
+    const aliases = {
+        'Access Bank': '044', 'Ecobank': '050', 'First Bank': '011', 'GT Bank': '058',
+        'Keystone Bank': '082', 'Kuda': '999995', 'Moniepoint': '999991', 'Opay': '999992',
+        'Paga': '999994', 'Palmpay': '999993', 'Polaris Bank': '076', 'Sterling Bank': '232',
+        'UBA': '033', 'Union Bank': '032', 'Wema Bank': '035', 'Zenith Bank': '057'
     };
-    
-    const paystackBankCode = bankCodeMap[bank_code] || bank_code;
-    
+    const code = aliases[bank_code] || bank_code;
     try {
-        const response = await fetch(`https://api.paystack.co/bank/resolve?account_number=${account_number}&bank_code=${paystackBankCode}`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        
-        if (data.status) {
-            res.json({
-                success: true,
-                account_name: data.data.account_name,
-                account_number: data.data.account_number,
-                bank_name: data.data.bank_name
-            });
-        } else {
-            res.json({
-                success: false,
-                message: data.message || 'Account not found'
-            });
-        }
+        const data = await resolveFlutterwaveAccount(account_number, code);
+        return res.json({ success: true, account_name: data.account_name, account_number: data.account_number });
     } catch (error) {
-        console.error('Resolve account error:', error);
-        res.json({ success: false, message: 'Network error' });
+        console.error('Flutterwave Kuda account resolve error:', error.message);
+        return res.status(400).json({ success: false, message: error.message || 'Account not found' });
     }
-});
-
-// Verify activation code (backend validation - hidden from user)
-app.post('/api/kuda/verify-activation', async (req, res) => {
-    const { activationCode, email } = req.body;
-    
-    console.log('🔐 Kuda activation attempt for:', email);
-    
-    if (activationCode === KUDA_ACTIVATION_CODE) {
-        console.log('✅ Activation successful for:', email);
-        res.json({
-            success: true,
-            message: 'Account activated successfully'
-        });
-    } else {
-        console.log('❌ Activation failed for:', email);
-        res.json({
-            success: false,
-            message: 'Invalid activation code'
-        });
-    }
-});
-
-// Process Kuda withdrawal/transfer (no Telegram)
-app.post('/api/kuda/process-transfer', async (req, res) => {
-    const { email, accountName, accountNumber, amount, bankName, reference } = req.body;
-    
-    console.log(`💸 Kuda transfer: ${email} sent ₦${amount} to ${accountName} (${accountNumber}) via ${bankName}`);
-    
-    const currentDate = new Date();
-    const formattedDate = currentDate.toLocaleString('en-US', {
-        timeZone: 'Africa/Lagos',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit'
-    });
-    
-    // NO TELEGRAM - Just log to console
-    console.log(`✅ Transfer processed: Reference ${reference} on ${formattedDate}`);
-    
-    res.json({
-        success: true,
-        message: 'Transfer processed successfully',
-        transaction: {
-            reference,
-            amount,
-            date: formattedDate
-        }
-    });
 });
 
 // ========== KUDA FUNDER BACKEND END ==========
