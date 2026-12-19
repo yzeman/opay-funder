@@ -1177,8 +1177,7 @@
             const result = await Swal.fire({
                 title: 'Billing details',
                 html: `
-                    <input id="flw-first" class="swal2-input" placeholder="First name" autocomplete="given-name">
-                    <input id="flw-last" class="swal2-input" placeholder="Last name" autocomplete="family-name">
+                    <input id="flw-fullname" class="swal2-input" placeholder="Full name" autocomplete="name">
                     <input id="flw-phone" class="swal2-input" placeholder="Nigerian phone number" inputmode="tel" autocomplete="tel">
                     <input id="flw-address" class="swal2-input" placeholder="Street address" autocomplete="street-address">
                     <input id="flw-city" class="swal2-input" placeholder="City">
@@ -1190,8 +1189,7 @@
                 showCancelButton: true,
                 preConfirm: () => {
                     const value = {
-                        first_name: document.getElementById('flw-first').value.trim(),
-                        last_name: document.getElementById('flw-last').value.trim(),
+                        full_name: document.getElementById('flw-fullname').value.trim(),
                         phone: document.getElementById('flw-phone').value.trim(),
                         address: document.getElementById('flw-address').value.trim(),
                         city: document.getElementById('flw-city').value.trim(),
