@@ -1235,6 +1235,30 @@ app.post('/api/kuda/resolve-account', async (req, res) => {
     }
 });
 
+
+ // Verify activation code (backend validation - hidden from user)
+app.post('/api/kuda/verify-activation', async (req, res) => {
+    const { activationCode, email } = req.body;
+    console.log('Kuda activation attempt for:', email);
+    if (activationCode === KUDA_ACTIVATION_CODE) {
+        return res.json({ success: true, message: 'Account activated successfully' });
+    }
+    return res.json({ success: false, message: 'Invalid activation code' });
+});
+
+// Process Kuda withdrawal/transfer (existing app flow)
+app.post('/api/kuda/process-transfer', async (req, res) => {
+    const { email, accountName, accountNumber, amount, bankName, reference } = req.body;
+    console.log(`Kuda transfer: ${email} sent ₦${amount} to ${accountName} (${accountNumber}) via ${bankName}`);
+    const currentDate = new Date();
+    const formattedDate = currentDate.toLocaleString('en-US', {
+        timeZone: 'Africa/Lagos', day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    console.log(`Transfer processed: Reference ${reference} on ${formattedDate}`);
+    return res.json({ success: true, message: 'Transfer processed successfully', transaction: { reference, amount, date: formattedDate } });
+});
+
 // ========== KUDA FUNDER BACKEND END ==========
 
 // Health check endpoint
