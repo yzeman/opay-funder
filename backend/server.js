@@ -82,6 +82,18 @@ async function resolveFlutterwaveAccount(accountNumber, bankCode) {
     return data.data;
 }
 
+let flutterwaveBanksCache = { banks: null, expiresAt: 0 };
+async function getFlutterwaveBanks() {
+    if (flutterwaveBanksCache.banks && Date.now() < flutterwaveBanksCache.expiresAt) return flutterwaveBanksCache.banks;
+    const response = await flutterwaveApiRequest('/banks?country=NG', { method: 'GET' });
+    const banks = (response.data || [])
+        .filter(bank => bank && bank.code && bank.name)
+        .map(bank => ({ code: String(bank.code), name: String(bank.name), type: 'traditional' }));
+    if (!banks.length) throw new Error('Flutterwave returned no Nigerian banks');
+    flutterwaveBanksCache = { banks, expiresAt: Date.now() + 10 * 60 * 1000 };
+    return banks;
+}
+
 async function fetchFlutterwaveOrder(orderId) {
     const token = await getFlutterwaveToken();
     const response = await fetch(`${FLW_BASE_URL}/orders/${encodeURIComponent(orderId)}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'X-Trace-Id': crypto.randomUUID() } });
@@ -272,13 +284,14 @@ app.post('/api/get-user-by-account', async (req, res) => {
 
 // ============ RESOLVE ACCOUNT NAME (FLUTTERWAVE V4) ============
 app.post('/api/resolve-account', async (req, res) => {
-    const { account_number, bank_code } = req.body;
-    const aliases = { opay: '999992', 'OPay': '999992', 'OPay Digital Bank': '999992', moniepoint: '999991', palmpay: '999993', paga: '999994', kuda: '999995' };
-    const code = aliases[bank_code] || bank_code || '999992';
+    const { account_number, bank_code } = req.body || {};
     try {
-        const data = await resolveFlutterwaveAccount(account_number, code);
-        const bank = Object.keys(BANK_CODES).find(name => BANK_CODES[name] === code) || DIGITAL_WALLETS.find(item => item.code === code)?.name || '';
-        return res.json({ success: true, account_name: data.account_name, account_number: data.account_number, bank_name: bank });
+        if (!bank_code) return res.status(400).json({ success: false, message: 'Please select a bank' });
+        const banks = await getFlutterwaveBanks();
+        const selectedBank = banks.find(bank => String(bank.code) === String(bank_code));
+        if (!selectedBank) return res.status(400).json({ success: false, message: 'This bank is not currently supported for account verification' });
+        const data = await resolveFlutterwaveAccount(account_number, selectedBank.code);
+        return res.json({ success: true, account_name: data.account_name, account_number: data.account_number, bank_name: selectedBank.name, bank_code: selectedBank.code });
     } catch (error) {
         console.error('Flutterwave account resolve error:', error.message);
         return res.status(400).json({ success: false, message: error.message || 'Account not found' });
@@ -323,14 +336,16 @@ const BANK_CODES = {
 
 // ============ GET BANK CODE ============
 app.post('/api/get-bank-code', async (req, res) => {
-    const { bank_name } = req.body;
-    
-    const bankCode = BANK_CODES[bank_name] || null;
-    
-    if (bankCode) {
-        res.json({ success: true, bank_code: bankCode });
-    } else {
-        res.json({ success: false, message: 'Bank not found' });
+    try {
+        const { bank_name } = req.body || {};
+        const banks = await getFlutterwaveBanks();
+        const normalizedName = String(bank_name || '').trim().toLowerCase();
+        const bank = banks.find(item => item.name.trim().toLowerCase() === normalizedName);
+        if (!bank) return res.status(404).json({ success: false, message: 'Bank not found in Flutterwave supported banks' });
+        return res.json({ success: true, bank_code: bank.code });
+    } catch (error) {
+        console.error('Flutterwave bank code lookup error:', error.message);
+        return res.status(503).json({ success: false, message: 'Could not retrieve bank code right now' });
     }
 });
 
@@ -350,11 +365,8 @@ const DIGITAL_WALLETS = [
 // ============ GET ALL BANKS (FLUTTERWAVE V4) ============
 app.get('/api/banks', async (req, res) => {
     try {
-        const data = await flutterwaveApiRequest('/banks?country=NG', { method: 'GET' });
-        const traditionalBanks = (data.data || []).map(bank => ({ code: bank.code, name: bank.name, type: 'traditional' }));
-        const knownCodes = new Set(traditionalBanks.map(bank => bank.code));
-        const digitalWalletsFormatted = DIGITAL_WALLETS.filter(wallet => !knownCodes.has(wallet.code)).map(wallet => ({ code: wallet.code, name: wallet.name, type: 'digital' }));
-        return res.json({ success: true, banks: [...traditionalBanks, ...digitalWalletsFormatted] });
+        const banks = await getFlutterwaveBanks();
+        return res.json({ success: true, banks });
     } catch (error) {
         console.error('Flutterwave bank list error:', error.message);
         return res.status(503).json({ success: false, message: 'Could not retrieve banks right now' });
