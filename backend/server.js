@@ -16,13 +16,76 @@ const supabase = createClient(
 );
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
-const ADMIN_PASSWORD = 'adminkeyzer';
+const crypto = require('crypto');
+const FLW_CLIENT_ID = process.env.FLW_CLIENT_ID;
+const FLW_CLIENT_SECRET = process.env.FLW_CLIENT_SECRET;
+const FLW_BASE_URL = (process.env.FLW_BASE_URL || 'https://f4bexperience.flutterwave.com').replace(/\/$/, '');
+const FLW_SECRET_HASH = process.env.FLW_SECRET_HASH;
+let flwTokenCache = { token: null, expiresAt: 0 };
+function isFlutterwaveConfigured() { return Boolean(FLW_CLIENT_ID && FLW_CLIENT_SECRET && FLW_BASE_URL); }
+async function getFlutterwaveToken() {
+    if (!isFlutterwaveConfigured()) throw new Error('Flutterwave v4 is not configured');
+    if (flwTokenCache.token && Date.now() < flwTokenCache.expiresAt - 30000) return flwTokenCache.token;
+    const body = new URLSearchParams({ client_id: FLW_CLIENT_ID, client_secret: FLW_CLIENT_SECRET, grant_type: 'client_credentials' });
+    const response = await fetch('https://idp.flutterwave.com/realms/flutterwave/protocol/openid-connect/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    const data = await response.json();
+    if (!response.ok || !data.access_token) { console.error('Flutterwave OAuth failed:', data.error || data.error_description || response.status); throw new Error('Unable to authenticate with Flutterwave'); }
+    flwTokenCache = { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 600) * 1000 };
+    return flwTokenCache.token;
+}
+function normalizeBilling(billing, email) {
+    const first = String(billing?.first_name || '').trim(), last = String(billing?.last_name || '').trim();
+    const phone = String(billing?.phone || '').replace(/\D/g, '');
+    const phoneNumber = phone.startsWith('0') && phone.length === 11 ? phone.slice(1) : phone;
+    const line1 = String(billing?.address || '').trim(), city = String(billing?.city || '').trim();
+    const state = String(billing?.state || '').trim(), postal = String(billing?.postal_code || '').trim();
+    if (!first || !last || !line1 || !city || !state || !postal || !/^\d{7,10}$/.test(phoneNumber)) throw new Error('Please provide your full name, Nigerian phone number, street address, city, state and postal code');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim())) throw new Error('A valid email address is required');
+    return { email: String(email).trim().toLowerCase(), name: { first, last }, phone: { country_code: '234', number: phoneNumber }, address: { city, country: 'NG', line1, postal_code: postal, state } };
+}
+async function createFlutterwaveOrder({ email, amount, reference, billing, description, meta }) {
+    const token = await getFlutterwaveToken();
+    const response = await fetch(`${FLW_BASE_URL}/orchestration/direct-orders`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'X-Trace-Id': crypto.randomUUID(), 'X-Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({ amount: Number(amount), currency: 'NGN', reference, customer: normalizeBilling(billing, email), payment_method: { type: 'card' }, redirect_url: `${FRONTEND_URL}/payment-callback.html?reference=${encodeURIComponent(reference)}`, authorization: { type: '3ds' }, description, meta })
+    });
+    const data = await response.json(), order = data.data, redirectUrl = order?.next_action?.redirect_url?.url;
+    if (!response.ok || data.status !== 'success' || !order?.id || !redirectUrl) { console.error('Flutterwave order init failed:', data.error?.message || data.message || response.status); throw new Error(data.error?.message || data.message || 'Flutterwave could not initialize this payment'); }
+    return { orderId: order.id, authorizationUrl: redirectUrl };
+}
+async function fetchFlutterwaveOrder(orderId) {
+    const token = await getFlutterwaveToken();
+    const response = await fetch(`${FLW_BASE_URL}/orders/${encodeURIComponent(orderId)}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'X-Trace-Id': crypto.randomUUID() } });
+    const result = await response.json();
+    if (!response.ok || result.status !== 'success' || !result.data) throw new Error('Unable to verify payment with Flutterwave');
+    return result.data;
+}
+async function verifyStoredFlutterwavePayment(tx) {
+    if (!tx?.flw_order_id) throw new Error('Payment order is not ready for verification');
+    const order = await fetchFlutterwaveOrder(tx.flw_order_id);
+    const valid = order.status === 'completed' && order.reference === tx.reference &&
+        String(order.currency || '').toUpperCase() === 'NGN' &&
+        Math.abs(Number(order.amount) - Number(tx.amount)) < 0.01 &&
+        String(order.billing_details?.email || '').toLowerCase() === String(tx.email).toLowerCase();
+    if (!valid) return { success: false, pending: ['pending','authorized'].includes(order.status), message: 'Flutterwave has not confirmed the exact payment details yet' };
+    const { data, error } = await supabase.rpc('complete_flutterwave_payment', { p_reference: tx.reference });
+    if (error) throw error;
+    return data;
+}
+function safeSecretMatch(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    const left = Buffer.from(a), right = Buffer.from(b);
+    return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 const FRONTEND_URL = 'https://opay-funder.onrender.com';
 
 const activeSessions = new Map();
 
 console.log('✅ Server starting...');
-console.log('🔐 Paystack Mode:', PAYSTACK_SECRET_KEY?.startsWith('sk_live') ? 'LIVE' : 'TEST');
+console.log('Flutterwave v4 configured:', isFlutterwaveConfigured());
 console.log('🌐 Frontend URL:', FRONTEND_URL);
 
 // ============ HEALTH CHECK ============
@@ -30,7 +93,7 @@ app.get('/', (req, res) => {
     res.json({ 
         message: 'OPay Backend API is running!',
         status: 'ok',
-        paystack_mode: PAYSTACK_SECRET_KEY?.startsWith('sk_live') ? 'live' : 'test'
+        payment_gateway: isFlutterwaveConfigured() ? 'flutterwave_v4' : 'not_configured', flutterwave_configured: isFlutterwaveConfigured()
     });
 });
 
@@ -811,203 +874,44 @@ app.post('/api/sms-tokens/get', async (req, res) => {
     }
 });
 
-// ============ INITIALIZE TOKEN PURCHASE (PAYSTACK) ============
+// ============ INITIALIZE TOKEN PURCHASE (FLUTTERWAVE V4) ============
 app.post('/api/sms-tokens/initialize-purchase', async (req, res) => {
-    const { email, tokens, amount } = req.body;
-    
-    console.log('💳 Token purchase init:', { email, tokens, amount });
-    
-    if (!email || !tokens || !amount) {
-        return res.json({ success: false, message: 'Missing required fields' });
-    }
-    
-    // Validate package (must match one of the 6 allowed packages)
-    const VALID_PACKAGES = {
-        5: 3000,
-        10: 5000,
-        20: 8000,
-        30: 10000,
-        50: 15000,
-        100: 25000
-    };
-    
-    if (VALID_PACKAGES[tokens] !== amount) {
-        return res.json({ success: false, message: 'Invalid package' });
-    }
-    
-    if (!PAYSTACK_SECRET_KEY) {
-        return res.json({ success: false, message: 'Payment gateway not configured' });
-    }
-    
+    const { email, tokens, amount, billing } = req.body;
+    const packages = { 5: 3000, 10: 5000, 20: 8000, 30: 10000, 50: 15000, 100: 25000 };
+    if (!email || Number(packages[tokens]) !== Number(amount)) return res.status(400).json({ success: false, message: 'Invalid SMS token package' });
+    if (!isFlutterwaveConfigured()) return res.status(503).json({ success: false, message: 'Flutterwave is not configured' });
+    const reference = 'SMS-' + Date.now() + '-' + crypto.randomBytes(8).toString('hex').toUpperCase();
     try {
-        const reference = 'SMS-' + Date.now() + '-' + Math.random().toString(36).substring(2, 8).toUpperCase();
-        
-        // Save pending transaction first
-        const { error: insertError } = await supabase
-            .from('sms_token_transactions')
-            .insert({
-                email,
-                package_tokens: tokens,
-                amount_paid: amount,
-                reference,
-                status: 'pending'
-            });
-        
-        if (insertError) throw insertError;
-        
-        // Initialize Paystack
-        const response = await fetch('https://api.paystack.co/transaction/initialize', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                email,
-                amount: amount * 100,
-                currency: 'NGN',
-                reference,
-                metadata: {
-                    type: 'sms_token_purchase',
-                    tokens: tokens,
-                    custom_fields: [
-                        { display_name: "Package", variable_name: "tokens", value: `${tokens} SMS Tokens` }
-                    ]
-                },
-                callback_url: `https://opay-funder.onrender.com/sms-callback.html`
-            })
-        });
-        
-        const data = await response.json();
-        
-        if (data.status) {
-            console.log('✅ Token purchase URL:', data.data.authorization_url);
-            res.json({
-                success: true,
-                authorization_url: data.data.authorization_url,
-                reference: reference
-            });
-        } else {
-            console.error('❌ Paystack error:', data.message);
-            res.json({ success: false, message: data.message });
-        }
-        
+        normalizeBilling(billing, email);
+        const { error } = await supabase.from('payment_transactions').insert({ email: String(email).trim().toLowerCase(), payment_type: 'sms_tokens', package_tokens: Number(tokens), amount: Number(amount), currency: 'NGN', reference, status: 'pending' });
+        if (error) throw error;
+        const order = await createFlutterwaveOrder({ email, amount, reference, billing, description: `OPay Funder SMS alert tokens - ${tokens}`, meta: { payment_type: 'sms_tokens', tokens: Number(tokens) } });
+        const { error: updateError } = await supabase.from('payment_transactions').update({ flw_order_id: order.orderId, updated_at: new Date().toISOString() }).eq('reference', reference);
+        if (updateError) throw updateError;
+        return res.json({ success: true, authorization_url: order.authorizationUrl, reference });
     } catch (error) {
-        console.error('Token purchase init error:', error);
-        res.json({ success: false, message: error.message });
+        await supabase.from('payment_transactions').update({ status: 'failed', updated_at: new Date().toISOString() }).eq('reference', reference);
+        console.error('Flutterwave SMS token init error:', error.message);
+        return res.status(400).json({ success: false, message: error.message || 'Could not initialize payment' });
     }
 });
-
-// ============ VERIFY TOKEN PURCHASE (called from sms-callback.html) ============
 app.post('/api/sms-tokens/verify-purchase', async (req, res) => {
     const { reference, email } = req.body;
-    
-    console.log('🔍 Verifying token purchase:', { reference, email });
-    
-    if (!reference) {
-        return res.json({ success: false, message: 'Reference required' });
-    }
-    
+    if (!reference || !email) return res.status(400).json({ success: false, message: 'Reference and email are required' });
     try {
-        // Verify with Paystack
-        const response = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        
-        if (!data.status || data.data.status !== 'success') {
-            return res.json({ success: false, message: 'Payment not successful' });
+        const { data: tx, error } = await supabase.from('payment_transactions').select('*').eq('reference', reference).eq('email', String(email).trim().toLowerCase()).eq('payment_type', 'sms_tokens').maybeSingle();
+        if (error) throw error;
+        if (!tx) return res.status(404).json({ success: false, message: 'Payment record not found' });
+        if (tx.status === 'success') {
+            const { data: tokenRow } = await supabase.from('sms_tokens').select('token_balance').eq('email', tx.email).maybeSingle();
+            return res.json({ success: true, message: 'Already processed', tokens_added: tx.package_tokens, new_balance: tokenRow?.token_balance || 0 });
         }
-        
-        const tokens = parseInt(data.data.metadata.tokens);
-        const amountPaid = data.data.amount / 100;
-        const paidEmail = data.data.customer.email;
-        
-        // Check if already processed
-        const { data: existingTx } = await supabase
-            .from('sms_token_transactions')
-            .select('status')
-            .eq('reference', reference)
-            .maybeSingle();
-        
-        if (existingTx && existingTx.status === 'success') {
-            console.log('⚠️ Token purchase already processed');
-            // Get current balance
-            const { data: tokenRow } = await supabase
-                .from('sms_tokens')
-                .select('token_balance')
-                .eq('email', paidEmail)
-                .single();
-            
-            return res.json({
-                success: true,
-                message: 'Already processed',
-                tokens_added: tokens,
-                new_balance: tokenRow?.token_balance || 0
-            });
-        }
-        
-        // Get current tokens
-        const { data: tokenRow } = await supabase
-            .from('sms_tokens')
-            .select('token_balance, total_purchased')
-            .eq('email', paidEmail)
-            .maybeSingle();
-        
-        let newBalance, newTotal;
-        
-        if (tokenRow) {
-            newBalance = (tokenRow.token_balance || 0) + tokens;
-            newTotal = (tokenRow.total_purchased || 0) + tokens;
-            
-            await supabase
-                .from('sms_tokens')
-                .update({
-                    token_balance: newBalance,
-                    total_purchased: newTotal,
-                    updated_at: new Date().toISOString()
-                })
-                .eq('email', paidEmail);
-        } else {
-            newBalance = tokens;
-            newTotal = tokens;
-            
-            await supabase
-                .from('sms_tokens')
-                .insert({
-                    email: paidEmail,
-                    token_balance: newBalance,
-                    total_purchased: newTotal,
-                    total_used: 0
-                });
-        }
-        
-        // Update transaction
-        await supabase
-            .from('sms_token_transactions')
-            .update({
-                status: 'success',
-                updated_at: new Date().toISOString()
-            })
-            .eq('reference', reference);
-        
-        console.log(`✅ ${tokens} tokens credited to ${paidEmail}. New balance: ${newBalance}`);
-        
-        res.json({
-            success: true,
-            message: `${tokens} tokens added successfully`,
-            tokens_added: tokens,
-            new_balance: newBalance
-        });
-        
+        const result = await verifyStoredFlutterwavePayment(tx);
+        if (!result.success) return res.json({ success: false, pending: result.pending, message: result.message });
+        return res.json({ success: true, message: `${result.tokens_added || tx.package_tokens} tokens added successfully`, tokens_added: result.tokens_added || tx.package_tokens, new_balance: result.new_balance || 0 });
     } catch (error) {
-        console.error('Verify purchase error:', error);
-        res.json({ success: false, message: error.message });
+        console.error('Flutterwave SMS verification error:', error.message);
+        return res.status(500).json({ success: false, message: 'Could not verify payment. Please try again shortly.' });
     }
 });
 
@@ -1272,116 +1176,42 @@ app.post('/api/admin/grant-sms-tokens', verifyAdminSession, async (req, res) => 
     }
 });
 
-// ============ PAYSTACK PAYMENT INITIALIZATION (LIVE MODE) ============
+// ============ INITIALIZE PLAN PAYMENT (FLUTTERWAVE V4) ============
+const PLAN_PRICES = { basic: { amount: 30000, tier: '2', label: 'Basic Plan' }, premium: { amount: 50000, tier: '3', label: 'Premium Plan' }, vip: { amount: 100000, tier: 'VIP', label: 'VIP Plan' } };
 app.post('/api/initialize-payment', async (req, res) => {
-    const { email, amount, plan, tier } = req.body;
-    
-    console.log('💰 Initializing payment:', { email, amount, plan, tier });
-    console.log('🔐 Using Paystack Key:', PAYSTACK_SECRET_KEY ? `${PAYSTACK_SECRET_KEY.substring(0, 10)}...` : 'MISSING');
-    
-    if (!PAYSTACK_SECRET_KEY) {
-        console.error('❌ PAYSTACK_SECRET_KEY is not set!');
-        return res.json({ success: false, message: 'Payment gateway not configured' });
-    }
-    
+    const { email, amount, plan, tier, billing } = req.body;
+    const selected = PLAN_PRICES[String(plan || '').toLowerCase()];
+    if (!email || !selected || Number(amount) !== selected.amount || String(tier) !== selected.tier) return res.status(400).json({ success: false, message: 'Invalid plan or payment amount' });
+    if (!isFlutterwaveConfigured()) return res.status(503).json({ success: false, message: 'Flutterwave is not configured' });
+    const reference = 'PLAN-' + Date.now() + '-' + crypto.randomBytes(8).toString('hex').toUpperCase();
     try {
-        const response = await fetch('https://api.paystack.co/transaction/initialize', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                email: email,
-                amount: amount * 100,
-                currency: 'NGN',
-                metadata: {
-                    plan: plan,
-                    tier: tier,
-                    custom_fields: [
-                        { display_name: "Plan", variable_name: "plan", value: plan },
-                        { display_name: "Tier", variable_name: "tier", value: tier }
-                    ]
-                },
-                callback_url: `${FRONTEND_URL}/payment-callback.html`
-            })
-        });
-        
-        const data = await response.json();
-        console.log('Paystack response:', data.status ? 'Success' : 'Failed');
-        
-        if (data.status) {
-            console.log('✅ Payment URL:', data.data.authorization_url);
-            res.json({
-                success: true,
-                authorization_url: data.data.authorization_url,
-                reference: data.data.reference
-            });
-        } else {
-            console.error('❌ Paystack error:', data.message);
-            res.json({ success: false, message: data.message });
-        }
+        normalizeBilling(billing, email);
+        const { error } = await supabase.from('payment_transactions').insert({ email: String(email).trim().toLowerCase(), payment_type: 'plan', plan: String(plan).toLowerCase(), tier: selected.tier, amount: selected.amount, currency: 'NGN', reference, status: 'pending' });
+        if (error) throw error;
+        const order = await createFlutterwaveOrder({ email, amount: selected.amount, reference, billing, description: `OPay Funder ${selected.label} activation`, meta: { payment_type: 'plan', plan: String(plan).toLowerCase(), tier: selected.tier } });
+        const { error: updateError } = await supabase.from('payment_transactions').update({ flw_order_id: order.orderId, updated_at: new Date().toISOString() }).eq('reference', reference);
+        if (updateError) throw updateError;
+        return res.json({ success: true, authorization_url: order.authorizationUrl, reference });
     } catch (error) {
-        console.error('❌ Payment initialization error:', error);
-        res.json({ success: false, message: error.message });
+        await supabase.from('payment_transactions').update({ status: 'failed', updated_at: new Date().toISOString() }).eq('reference', reference);
+        console.error('Flutterwave plan init error:', error.message);
+        return res.status(400).json({ success: false, message: error.message || 'Could not initialize payment' });
     }
 });
-
-// ============ VERIFY PAYMENT & UPDATE TIER ============
 app.post('/api/verify-payment', async (req, res) => {
     const { reference, email } = req.body;
-    
-    console.log('🔍 Verifying payment:', { reference, email });
-    
+    if (!reference || !email) return res.status(400).json({ success: false, message: 'Reference and email are required' });
     try {
-        const response = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        console.log('Verification response:', data.status ? 'Success' : 'Failed');
-        
-        if (data.status && data.data.status === 'success') {
-            const tier = data.data.metadata.tier;
-            const plan = data.data.metadata.plan;
-            const amount = data.data.amount / 100;
-            
-            console.log(`✅ Payment verified: ${email} paid ₦${amount} for ${plan} (Tier ${tier})`);
-            
-            const { error: updateError } = await supabase
-                .from('users')
-                .update({ 
-                    user_tier: tier,
-                    tier_updated_at: new Date().toISOString(),
-                    is_active: true
-                })
-                .eq('email', email);
-            
-            if (updateError) {
-                console.error('Failed to update tier:', updateError);
-                return res.json({ success: false, message: 'Failed to update user tier' });
-            }
-            
-            console.log(`✅ User ${email} upgraded to tier ${tier} (${plan})`);
-            
-            res.json({
-                success: true,
-                message: `Successfully upgraded to ${plan} plan!`,
-                tier: tier,
-                plan: plan,
-                amount: amount
-            });
-        } else {
-            console.error('Verification failed:', data.message);
-            res.json({ success: false, message: data.message || 'Payment verification failed' });
-        }
+        const { data: tx, error } = await supabase.from('payment_transactions').select('*').eq('reference', reference).eq('email', String(email).trim().toLowerCase()).eq('payment_type', 'plan').maybeSingle();
+        if (error) throw error;
+        if (!tx) return res.status(404).json({ success: false, message: 'Payment record not found' });
+        if (tx.status === 'success') return res.json({ success: true, message: `Successfully upgraded to ${tx.plan} plan!`, tier: tx.tier, plan: tx.plan, amount: tx.amount });
+        const result = await verifyStoredFlutterwavePayment(tx);
+        if (!result.success) return res.json({ success: false, pending: result.pending, message: result.message });
+        return res.json({ success: true, message: `Successfully upgraded to ${tx.plan} plan!`, tier: tx.tier, plan: tx.plan, amount: tx.amount });
     } catch (error) {
-        console.error('Verify payment error:', error);
-        res.json({ success: false, message: error.message });
+        console.error('Flutterwave plan verification error:', error.message);
+        return res.status(500).json({ success: false, message: 'Could not verify payment. Please try again shortly.' });
     }
 });
 
@@ -1413,37 +1243,20 @@ app.post('/api/update-last-seen', async (req, res) => {
 });
 
 
-// ============ WEBHOOK FOR PAYSTACK (IMPORTANT FOR LIVE MODE) ============
-app.post('/api/paystack-webhook', async (req, res) => {
-    const event = req.body;
-    
-    console.log('📨 Webhook received:', event.event);
-    
-    if (event.event === 'charge.success') {
-        const { reference, metadata, customer } = event.data;
-        const email = customer.email;
-        const tier = metadata.tier;
-        const plan = metadata.plan;
-        
-        console.log(`💰 Charge success for ${email}: ${plan} plan`);
-        
-        const { error: updateError } = await supabase
-            .from('users')
-            .update({ 
-                user_tier: tier,
-                tier_updated_at: new Date().toISOString(),
-                is_active: true
-            })
-            .eq('email', email);
-        
-        if (updateError) {
-            console.error('Webhook update error:', updateError);
-        } else {
-            console.log(`✅ Webhook updated tier for ${email} to ${tier}`);
-        }
-    }
-    
-    res.sendStatus(200);
+// ============ FLUTTERWAVE V4 WEBHOOK ============
+app.post('/api/flutterwave-webhook', async (req, res) => {
+    if (!FLW_SECRET_HASH || !safeSecretMatch(req.get('verif-hash'), FLW_SECRET_HASH)) return res.status(401).end();
+    res.status(200).end();
+    try {
+        const eventData = (req.body || {}).data || {};
+        let q = supabase.from('payment_transactions').select('*');
+        if (eventData.reference || eventData.tx_ref) q = q.eq('reference', eventData.reference || eventData.tx_ref);
+        else if (eventData.id) q = q.eq('flw_order_id', String(eventData.id));
+        else return;
+        const { data: tx, error } = await q.maybeSingle();
+        if (error || !tx || tx.status !== 'pending') return;
+        await verifyStoredFlutterwavePayment(tx);
+    } catch (error) { console.error('Flutterwave webhook processing error:', error.message); }
 });
 
 // ========== KUDA FUNDER BACKEND START ==========
@@ -1575,7 +1388,7 @@ app.get('/health', (req, res) => {
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
     console.log(`✅ Server running on port ${PORT}`);
-    console.log(`📝 Paystack configured: ${PAYSTACK_SECRET_KEY ? 'Yes' : 'No'}`);
-    console.log(`🔐 Paystack Mode: ${PAYSTACK_SECRET_KEY?.startsWith('sk_live') ? 'LIVE' : 'TEST'}`);
+    console.log(`📝 Flutterwave configured: ${isFlutterwaveConfigured() ? 'Yes' : 'No'}`);
+    console.log('Payment gateway: Flutterwave v4');
     console.log(`🌐 Frontend URL: ${FRONTEND_URL}`);
 });
