@@ -288,7 +288,11 @@ app.post('/api/resolve-account', async (req, res) => {
     try {
         if (!bank_code) return res.status(400).json({ success: false, message: 'Please select a bank' });
         const banks = await getFlutterwaveBanks();
-        const selectedBank = banks.find(bank => String(bank.code) === String(bank_code));
+        const requestedBank = String(bank_code).trim().toLowerCase();
+        const selectedBank = banks.find(bank =>
+            String(bank.code) === String(bank_code) ||
+            bank.name.trim().toLowerCase() === requestedBank
+        );
         if (!selectedBank) return res.status(400).json({ success: false, message: 'This bank is not currently supported for account verification' });
         const data = await resolveFlutterwaveAccount(account_number, selectedBank.code);
         return res.json({ success: true, account_name: data.account_name, account_number: data.account_number, bank_name: selectedBank.name, bank_code: selectedBank.code });
