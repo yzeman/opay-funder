@@ -63,6 +63,8 @@ async function createFlutterwaveOrder({ email, amount, reference, billing, descr
             redirect_url: `${FRONTEND_URL}/${callbackPath}?reference=${encodeURIComponent(reference)}`,
             customer: { email: customer.email, name: fullName, phone_number: `+234${customer.phone.number}` },
             customizations: { title: 'OPay Funder', description },
+            // Nigeria checkout: let customers choose card or bank transfer on Flutterwave's hosted page.
+            payment_options: 'card, banktransfer',
             meta
         })
     });
