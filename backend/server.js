@@ -54,7 +54,7 @@ async function createFlutterwaveOrder({ email, amount, reference, billing, descr
         body: JSON.stringify({ amount: Number(amount), currency: 'NGN', reference, customer: normalizeBilling(billing, email), payment_method: { type: 'card' }, redirect_url: `${FRONTEND_URL}/${callbackPath}?reference=${encodeURIComponent(reference)}`, authorization: { type: '3ds' }, description, meta })
     });
     const data = await response.json(), order = data.data, redirectUrl = order?.next_action?.redirect_url?.url;
-    if (!response.ok || data.status !== 'success' || !order?.id || !redirectUrl) { console.error('Flutterwave order init failed:', data.error?.message || data.message || response.status); throw new Error(data.error?.message || data.message || 'Flutterwave could not initialize this payment'); }
+    if (!response.ok || data.status !== 'success' || !order?.id || !redirectUrl) { console.error('Flutterwave order init failed:', JSON.stringify({ http_status: response.status, status: data.status, error: data.error, message: data.message })); throw new Error(data.error?.message || data.message || 'Flutterwave could not initialize this payment'); }
     return { orderId: order.id, authorizationUrl: redirectUrl };
 }
 
