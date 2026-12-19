@@ -771,48 +771,35 @@
     let selectedBankName = null;
     let currentUserTier = '1';
 
-    // ========== ALL BANKS ==========
-    const commercialBanks = [
-        { code: '044', name: 'Access Bank', logo: 'images/access.png' },
-        { code: '023', name: 'Citibank Nigeria', logo: 'images/citibank.png' },
-        { code: '050', name: 'Ecobank Nigeria', logo: 'images/ecobank.png' },
-        { code: '214', name: 'FCMB', logo: 'images/fcmb.png' },
-        { code: '070', name: 'Fidelity Bank', logo: 'images/fidelity.png' },
-        { code: '011', name: 'First Bank of Nigeria', logo: 'images/firstbank.png' },
-        { code: '00103', name: 'Globus Bank', logo: 'images/globus.png' },
-        { code: '058', name: 'GTBank', logo: 'images/gt.png' },
-        { code: '030', name: 'Heritage Bank', logo: 'images/heritage.png' },
-        { code: '301', name: 'Jaiz Bank', logo: 'images/jaiz.png' },
-        { code: '082', name: 'Keystone Bank', logo: 'images/keystone.png' },
-        { code: '076', name: 'Polaris Bank', logo: 'images/polaris.png' },
-        { code: '101', name: 'Providus Bank', logo: 'images/providus.png' },
-        { code: '068', name: 'Stanbic IBTC Bank', logo: 'images/stanbic.png' },
-        { code: '090', name: 'Standard Chartered Bank', logo: 'images/standardchartered.png' },
-        { code: '232', name: 'Sterling Bank', logo: 'images/sterling.png' },
-        { code: '100', name: 'SunTrust Bank', logo: 'images/suntrust.png' },
-        { code: '00102', name: 'Titan Trust Bank', logo: 'images/titantrust.png' },
-        { code: '033', name: 'UBA', logo: 'images/uba.png' },
-        { code: '032', name: 'Union Bank', logo: 'images/union.png' },
-        { code: '215', name: 'Unity Bank', logo: 'images/unity.png' },
-        { code: '035', name: 'Wema Bank', logo: 'images/wema.png' },
-        { code: '057', name: 'Zenith Bank', logo: 'images/zenith.png' }
-    ];
+    // ========== FLUTTERWAVE-SUPPORTED NIGERIAN BANKS ==========
+    let ALL_BANKS = [];
+    let banksLoading = false;
+    let banksLoaded = false;
 
-    const digitalWallets = [
-        { code: '999991', name: 'OPay', logo: 'images/opay.png' },
-        { code: '999992', name: 'Moniepoint', logo: 'images/moniepoint.png' },
-        { code: '999993', name: 'PalmPay', logo: 'images/palmpay.png' },
-        { code: '999994', name: 'Paga', logo: 'images/paga.png' },
-        { code: '999995', name: 'Kuda Bank', logo: 'images/kuda.png' },
-        { code: '999996', name: 'Carbon', logo: 'images/carbon.png' },
-        { code: '999997', name: 'V Bank', logo: 'images/vbank.png' },
-        { code: '999998', name: 'Sparkle', logo: 'images/sparkle.png' },
-        { code: '999999', name: 'FairMoney', logo: 'images/fairmoney.png' }
-    ];
-
-    commercialBanks.sort((a, b) => a.name.localeCompare(b.name));
-    digitalWallets.sort((a, b) => a.name.localeCompare(b.name));
-    const ALL_BANKS = [...commercialBanks, ...digitalWallets];
+    async function loadBanks() {
+        if (banksLoaded || banksLoading) return;
+        banksLoading = true;
+        bankList.innerHTML = '<div style="padding:20px;text-align:center;color:#888;">Loading supported banks...</div>';
+        try {
+            const response = await fetch(`${BACKEND_URL}/api/banks`);
+            const data = await response.json();
+            if (!response.ok || !data.success || !Array.isArray(data.banks)) {
+                throw new Error(data.message || 'Could not load banks');
+            }
+            ALL_BANKS = data.banks.map(bank => ({
+                code: String(bank.code),
+                name: String(bank.name),
+                logo: getBankLogo(bank.name)
+            })).sort((a, b) => a.name.localeCompare(b.name));
+            banksLoaded = true;
+            populateBanks(bankSearchInput.value);
+        } catch (error) {
+            bankList.innerHTML = '<div style="padding:20px;text-align:center;color:#c0392b;">Unable to load banks. Please try again.</div>';
+            showMessage('Could not load supported banks', 'error');
+        } finally {
+            banksLoading = false;
+        }
+    }
 
     // ========== TIER CHECK ==========
     function canAccessToBank() {
@@ -856,6 +843,11 @@
     }
 
     function populateBanks(searchTerm = '') {
+        if (!banksLoaded) {
+            bankList.innerHTML = '<div style="padding:20px;text-align:center;color:#888;">Loading supported banks...</div>';
+            loadBanks();
+            return;
+        }
         const filteredBanks = ALL_BANKS.filter(bank => bank.name.toLowerCase().includes(searchTerm.toLowerCase()));
         if (filteredBanks.length === 0) {
             bankList.innerHTML = '<div style="padding:20px; text-align:center; color:#888;">No banks found</div>';
@@ -927,11 +919,13 @@
                 showMessage('✓ Account verified successfully', 'success');
             } else {
                 currentFoundName = null;
-                verifiedNameSpan.textContent = 'Account not found';
-                showMessage('❌ Account not found', 'error');
+                currentFoundAccount = null;
+                verifiedNameSpan.textContent = data.message || 'Account not found';
+                showMessage(data.message || 'Account could not be verified', 'error');
             }
         } catch (error) {
             currentFoundName = null;
+            currentFoundAccount = null;
             verifiedNameSpan.textContent = 'Verification failed';
             showMessage('❌ Network error', 'error');
         }
@@ -984,6 +978,7 @@
     });
 
     bankSelectBtn.addEventListener('click', openBankSheet);
+    loadBanks();
     closeBankSheet.addEventListener('click', closeBankSheetFunc);
     bankSheet.addEventListener('click', (e) => { if (e.target === bankSheet) closeBankSheetFunc(); });
     bankSearchInput.addEventListener('input', (e) => populateBanks(e.target.value));
