@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const FLW_CLIENT_ID = process.env.FLW_CLIENT_ID;
 const FLW_CLIENT_SECRET = process.env.FLW_CLIENT_SECRET;
 const FLW_BASE_URL = (process.env.FLW_BASE_URL || 'https://f4bexperience.flutterwave.com').replace(/\/$/, '');
+const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY;
 const FLW_SECRET_HASH = process.env.FLW_SECRET_HASH;
 let flwTokenCache = { token: null, expiresAt: 0 };
 function isFlutterwaveConfigured() { return Boolean(FLW_CLIENT_ID && FLW_CLIENT_SECRET && FLW_BASE_URL); }
@@ -46,16 +47,32 @@ function normalizeBilling(billing, email) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim())) throw new Error('A valid email address is required');
     return { email: String(email).trim().toLowerCase(), name: { first, last }, phone: { country_code: '234', number: phoneNumber }, address: { city, country: 'NG', line1, postal_code: postal, state } };
 }
+function isFlutterwavePaymentsConfigured() { return Boolean(FLW_SECRET_KEY); }
+
 async function createFlutterwaveOrder({ email, amount, reference, billing, description, meta, callbackPath }) {
-    const token = await getFlutterwaveToken();
-    const response = await fetch(`${FLW_BASE_URL}/orchestration/direct-orders`, {
+    if (!isFlutterwavePaymentsConfigured()) throw new Error('Flutterwave hosted checkout is not configured: FLW_SECRET_KEY is missing');
+    const customer = normalizeBilling(billing, email);
+    const fullName = [customer.name.first, customer.name.last].filter(Boolean).join(' ');
+    const response = await fetch('https://api.flutterwave.com/v3/payments', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'X-Trace-Id': crypto.randomUUID(), 'X-Idempotency-Key': crypto.randomUUID() },
-        body: JSON.stringify({ amount: Number(amount), currency: 'NGN', reference, customer: normalizeBilling(billing, email), payment_method: { type: 'card', card: {} }, redirect_url: `${FRONTEND_URL}/${callbackPath}?reference=${encodeURIComponent(reference)}`, authorization: { type: '3ds' }, description, meta })
+        headers: { Authorization: `Bearer ${FLW_SECRET_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+            tx_ref: reference,
+            amount: Number(amount),
+            currency: 'NGN',
+            redirect_url: `${FRONTEND_URL}/${callbackPath}`,
+            customer: { email: customer.email, name: fullName, phone_number: `+234${customer.phone.number}` },
+            customizations: { title: 'OPay Funder', description },
+            meta
+        })
     });
-    const data = await response.json(), order = data.data, redirectUrl = order?.next_action?.redirect_url?.url;
-    if (!response.ok || data.status !== 'success' || !order?.id || !redirectUrl) { console.error('Flutterwave order init failed:', JSON.stringify({ http_status: response.status, status: data.status, error: data.error, message: data.message })); throw new Error(data.error?.message || data.message || 'Flutterwave could not initialize this payment'); }
-    return { orderId: order.id, authorizationUrl: redirectUrl };
+    const data = await response.json();
+    const checkoutUrl = data?.data?.link;
+    if (!response.ok || data.status !== 'success' || !checkoutUrl) {
+        console.error('Flutterwave hosted checkout init failed:', JSON.stringify({ http_status: response.status, status: data.status, message: data.message, error: data.error }));
+        throw new Error(data.message || data.error?.message || 'Flutterwave could not create the checkout link');
+    }
+    return { orderId: null, authorizationUrl: checkoutUrl };
 }
 
 async function flutterwaveApiRequest(path, options = {}) {
@@ -97,21 +114,20 @@ async function getFlutterwaveBanks() {
     return banks;
 }
 
-async function fetchFlutterwaveOrder(orderId) {
-    const token = await getFlutterwaveToken();
-    const response = await fetch(`${FLW_BASE_URL}/orders/${encodeURIComponent(orderId)}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'X-Trace-Id': crypto.randomUUID() } });
-    const result = await response.json();
-    if (!response.ok || result.status !== 'success' || !result.data) throw new Error('Unable to verify payment with Flutterwave');
-    return result.data;
-}
 async function verifyStoredFlutterwavePayment(tx) {
-    if (!tx?.flw_order_id) throw new Error('Payment order is not ready for verification');
-    const order = await fetchFlutterwaveOrder(tx.flw_order_id);
-    const valid = order.status === 'completed' && order.reference === tx.reference &&
-        String(order.currency || '').toUpperCase() === 'NGN' &&
-        Math.abs(Number(order.amount) - Number(tx.amount)) < 0.01 &&
-        String(order.billing_details?.email || '').toLowerCase() === String(tx.email).toLowerCase();
-    if (!valid) return { success: false, pending: ['pending','authorized'].includes(order.status), message: 'Flutterwave has not confirmed the exact payment details yet' };
+    if (!FLW_SECRET_KEY) throw new Error('Flutterwave payment verification is not configured');
+    const verifyUrl = new URL('https://api.flutterwave.com/v3/transactions/verify_by_reference');
+    verifyUrl.searchParams.set('tx_ref', tx.reference);
+    const response = await fetch(verifyUrl, { headers: { Authorization: `Bearer ${FLW_SECRET_KEY}`, Accept: 'application/json' } });
+    const result = await response.json();
+    const payment = result?.data;
+    if (!response.ok || result.status !== 'success' || !payment) throw new Error('Unable to verify payment with Flutterwave');
+    const valid = payment.status === 'successful' &&
+        payment.tx_ref === tx.reference &&
+        String(payment.currency || '').toUpperCase() === 'NGN' &&
+        Math.abs(Number(payment.amount) - Number(tx.amount)) < 0.01 &&
+        String(payment.customer?.email || '').toLowerCase() === String(tx.email).toLowerCase();
+    if (!valid) return { success: false, pending: ['pending','processing'].includes(payment.status), message: 'Flutterwave has not confirmed the exact payment details yet' };
     const { data, error } = await supabase.rpc('complete_flutterwave_payment', { p_reference: tx.reference });
     if (error) throw error;
     return data;
@@ -845,12 +861,12 @@ app.post('/api/sms-tokens/get', async (req, res) => {
     }
 });
 
-// ============ INITIALIZE TOKEN PURCHASE (FLUTTERWAVE V4) ============
+// ============ INITIALIZE TOKEN PURCHASE (FLUTTERWAVE HOSTED CHECKOUT) ============
 app.post('/api/sms-tokens/initialize-purchase', async (req, res) => {
     const { email, tokens, amount, billing } = req.body;
     const packages = { 5: 3000, 10: 5000, 20: 8000, 30: 10000, 50: 15000, 100: 25000 };
     if (!email || Number(packages[tokens]) !== Number(amount)) return res.status(400).json({ success: false, message: 'Invalid SMS token package' });
-    if (!isFlutterwaveConfigured()) return res.status(503).json({ success: false, message: 'Flutterwave is not configured' });
+    if (!isFlutterwavePaymentsConfigured()) return res.status(503).json({ success: false, message: 'Flutterwave hosted checkout is not configured' });
     const reference = 'SMS-' + Date.now() + '-' + crypto.randomBytes(8).toString('hex').toUpperCase();
     try {
         normalizeBilling(billing, email);
@@ -1150,7 +1166,7 @@ app.post('/api/admin/grant-sms-tokens', verifyAdminSession, async (req, res) => 
     }
 });
 
-// ============ INITIALIZE PLAN PAYMENT (FLUTTERWAVE V4) ============
+// ============ INITIALIZE PLAN PAYMENT (FLUTTERWAVE HOSTED CHECKOUT) ============
 const PLAN_PRICES = { basic: { amount: 30000, tier: '2', label: 'Basic Plan' }, premium: { amount: 50000, tier: '3', label: 'Premium Plan' }, vip: { amount: 100000, tier: 'VIP', label: 'VIP Plan' } };
 app.post('/api/initialize-payment', async (req, res) => {
     const { email, amount, plan, tier, billing } = req.body;
