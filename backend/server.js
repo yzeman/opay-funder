@@ -34,7 +34,7 @@ async function getFlutterwaveToken() {
     return flwTokenCache.token;
 }
 function normalizeBilling(billing, email) {
-    const fullName = String(billing?.full_name || [billing?.first_name, billing?.last_name].filter(Boolean).join(' ') || '').trim().replace(/\\s+/g, ' ');
+    const fullName = String(billing?.full_name || [billing?.first_name, billing?.last_name].filter(Boolean).join(' ') || '').trim().replace(/\s+/g, ' ');
     const nameParts = fullName.split(' ').filter(Boolean);
     const first = nameParts.length > 1 ? nameParts.slice(0, -1).join(' ') : (nameParts[0] || '');
     const last = nameParts.length > 1 ? nameParts[nameParts.length - 1] : (nameParts[0] || '');
