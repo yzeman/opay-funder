@@ -1,45 +1,14 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Test Payment POST</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payment Test Disabled</title>
+  <style>body{font-family:Arial,sans-serif;max-width:560px;margin:12vh auto;padding:24px;line-height:1.6;color:#222}main{border:1px solid #ddd;border-radius:16px;padding:24px}h1{font-size:22px}p{color:#555}</style>
 </head>
-<body>
-    <h1>Testing Payment Endpoint</h1>
-    <button onclick="testPost()">Click to Test Payment Endpoint</button>
-    <pre id="result"></pre>
-    
-    <script>
-    async function testPost() {
-        const resultDiv = document.getElementById('result');
-        resultDiv.innerHTML = 'Sending POST request...';
-        
-        try {
-            const response = await fetch('https://opay-backend-api-pncl.onrender.com/api/initialize-payment', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    email: 'yze@gmail.com',
-                    amount: 30000,
-                    plan: 'basic',
-                    tier: '2'
-                })
-            });
-            
-            const data = await response.json();
-            resultDiv.innerHTML = JSON.stringify(data, null, 2);
-            
-            if (data.success && data.authorization_url) {
-                resultDiv.innerHTML += '\n\n✅ Success! Redirecting to Paystack...';
-                setTimeout(() => {
-                    window.location.href = data.authorization_url;
-                }, 2000);
-            }
-        } catch (error) {
-            resultDiv.innerHTML = 'Error: ' + error.message;
-        }
-    }
-    </script>
-</body>
+<body><main>
+  <h1>Payment test page disabled</h1>
+  <p>This legacy test page no longer initializes Paystack payments. Use the normal OPay Funder plan or SMS-token checkout, which collects the billing details required by Flutterwave.</p>
+  <p><a href="plan.html">Return to plan selection</a></p>
+</main></body>
 </html>
