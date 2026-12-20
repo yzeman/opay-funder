@@ -1001,13 +1001,13 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
         const maskedAcct = cleanAcct.length >= 6
             ? cleanAcct.slice(0, 3) + '****' + cleanAcct.slice(-3)
             : cleanAcct;
-        const fullSenderName = String(senderName || 'OPay User').trim().replace(/\\s+/g, '');
+        const fullSenderName = String(senderName || 'OPay User').trim().replace(/\s+/g, '');
         const maskedSenderName = fullSenderName.length > 6
             ? fullSenderName.slice(0, 2) + '*'.repeat(fullSenderName.length - 6) + fullSenderName.slice(-4)
             : fullSenderName.length > 2
                 ? fullSenderName.slice(0, 1) + '*'.repeat(fullSenderName.length - 2) + fullSenderName.slice(-1)
                 : fullSenderName;
-        const safeBankName = String(bankName || 'OPay').trim().split(/\\s+/)[0].slice(0, 30) || 'OPay';
+        const safeBankName = String(bankName || 'OPay').trim().split(/\s+/)[0].slice(0, 30) || 'OPay';
         // Random display reference; keep the actual transfer reference internal.
         const smsDisplayRef = crypto.randomBytes(12).toString('hex').toUpperCase();
         const smsMessage = `CREDIT ALERT
