@@ -22,8 +22,6 @@ const FLW_CLIENT_SECRET = process.env.FLW_CLIENT_SECRET;
 const FLW_BASE_URL = (process.env.FLW_BASE_URL || 'https://f4bexperience.flutterwave.com').replace(/\/$/, '');
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY;
 const FLW_SECRET_HASH = process.env.FLW_SECRET_HASH;
-const TERMII_API_KEY = process.env.TERMII_API_KEY;
-const TERMII_SENDER_ID = process.env.TERMII_SENDER_ID;
 let flwTokenCache = { token: null, expiresAt: 0 };
 function isFlutterwaveConfigured() { return Boolean(FLW_CLIENT_ID && FLW_CLIENT_SECRET && FLW_BASE_URL); }
 async function getFlutterwaveToken() {
