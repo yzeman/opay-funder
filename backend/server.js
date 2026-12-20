@@ -908,14 +908,18 @@ app.post('/api/sms-tokens/verify-purchase', async (req, res) => {
 
 // ============ USE TOKEN + SEND SMS ============
 app.post('/api/sms-tokens/use-and-send', async (req, res) => {
-    const { email, recipientAccount, amount, senderName, userTier } = req.body || {};
+    const { email, recipientAccount, amount, senderName, userTier, requestRef } = req.body || {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const transferRef = String(requestRef || '').trim();
 
-    // Validate tier and required input without logging personal information.
     if (userTier !== '3' && userTier !== 3 && userTier !== 'VIP') {
         return res.status(403).json({ success: false, message: 'SMS is for Tier 3 and VIP only' });
     }
-    if (!email || !recipientAccount || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
-        return res.status(400).json({ success: false, message: 'Valid email, recipient number and amount are required' });
+    if (!normalizedEmail || !recipientAccount || !Number.isFinite(Number(amount)) || Number(amount) <= 0 || !transferRef) {
+        return res.status(400).json({ success: false, message: 'Valid email, transfer reference, recipient number and amount are required' });
+    }
+    if (transferRef.length > 100) {
+        return res.status(400).json({ success: false, message: 'Invalid transfer reference' });
     }
     if (!BULKSMS_API_TOKEN || !BULKSMS_SENDER_ID) {
         console.error('BulkSMS Nigeria configuration is missing (BULKSMS_API_TOKEN or BULKSMS_SENDER_ID)');
@@ -923,26 +927,22 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
     }
 
     try {
-        // Check token balance before sending.
         const { data: tokenRow, error: fetchError } = await supabase
             .from('sms_tokens')
             .select('token_balance, total_used')
-            .eq('email', String(email).trim().toLowerCase())
+            .eq('email', normalizedEmail)
             .maybeSingle();
-
         if (fetchError) throw fetchError;
         if (!tokenRow || (tokenRow.token_balance || 0) < 1) {
             return res.status(400).json({ success: false, message: 'Insufficient tokens' });
         }
 
-        // Format recipient as an international Nigerian number.
         let phoneNumber = String(recipientAccount).trim().replace(/\D/g, '');
         if (phoneNumber.startsWith('0') && phoneNumber.length === 11) {
             phoneNumber = '234' + phoneNumber.slice(1);
         } else if (phoneNumber.startsWith('234') && phoneNumber.length === 13) {
             // Already in international format.
         } else if (phoneNumber.length === 10) {
-            // Accept a Nigerian mobile number entered without its leading zero.
             phoneNumber = '234' + phoneNumber;
         } else {
             return res.status(400).json({ success: false, message: 'Enter a valid Nigerian mobile number (080..., 23480... or +23480...)' });
@@ -951,7 +951,42 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Enter a valid Nigerian mobile number (080..., 23480... or +23480...)' });
         }
 
-        
+        // Claim this transfer reference before contacting the provider. A repeated request
+        // can never create a second BulkSMS campaign for the same completed transfer.
+        const { error: claimError } = await supabase.from('sms_send_requests').insert({
+            request_ref: transferRef,
+            email: normalizedEmail,
+            status: 'processing'
+        });
+        if (claimError) {
+            if (claimError.code === '23505') {
+                const { data: prior } = await supabase.from('sms_send_requests')
+                    .select('status, provider_message_id')
+                    .eq('request_ref', transferRef)
+                    .eq('email', normalizedEmail)
+                    .maybeSingle();
+                const { data: currentTokens } = await supabase.from('sms_tokens')
+                    .select('token_balance').eq('email', normalizedEmail).maybeSingle();
+                if (prior?.status === 'accepted') {
+                    return res.json({
+                        success: true,
+                        duplicate: true,
+                        message: 'SMS was already accepted for this transfer. No second SMS was sent.',
+                        new_balance: currentTokens?.token_balance ?? 0,
+                        message_id: prior.provider_message_id || null
+                    });
+                }
+                return res.status(409).json({
+                    success: false,
+                    uncertain: prior?.status === 'processing' || prior?.status === 'unknown',
+                    message: prior?.status === 'failed'
+                        ? 'An SMS attempt was already made for this transfer. Contact support before retrying.'
+                        : 'SMS status is not confirmed yet. Do not retry; check the campaign status first.'
+                });
+            }
+            throw claimError;
+        }
+
         const formattedAmount = Number(amount).toLocaleString('en-NG', {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2
@@ -961,7 +996,7 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
             day: '2-digit', month: 'short', year: 'numeric',
             hour: '2-digit', minute: '2-digit', hour12: false
         }).replace(',', '');
-        const cleanAcct = String(recipientAccount).replace(/\\D/g, '');
+        const cleanAcct = String(recipientAccount).replace(/\D/g, '');
         const maskedAcct = cleanAcct.length >= 6
             ? cleanAcct.slice(0, 3) + '****' + cleanAcct.slice(-3)
             : cleanAcct;
@@ -970,43 +1005,74 @@ Account: ${maskedAcct}
 Amount: NGN${formattedAmount}
 Date: ${dateStr}
 From: ${String(senderName || 'OPay User').slice(0, 60)}
-Ref: OPAY${Date.now().toString().slice(-8)}
+Ref: ${transferRef}
 This is an OPay Funder notification, not an official bank alert.`;
 
-        // Transactional notification sent through BulkSMS Nigeria.
-        const bulkSmsResponse = await fetch('https://www.bulksmsnigeria.com/api/v2/sms', {
-            method: 'POST',
-            headers: {
-                Authorization: `Bearer ${BULKSMS_API_TOKEN}`,
-                'Content-Type': 'application/json',
-                Accept: 'application/json'
-            },
-            body: JSON.stringify({
-                from: BULKSMS_SENDER_ID,
-                to: phoneNumber,
-                body: smsMessage,
-                gateway: 'corporate'
-            })
-        });
+        let bulkSmsResponse;
+        let bulkSmsData = {};
+        try {
+            bulkSmsResponse = await fetch('https://www.bulksmsnigeria.com/api/v2/sms', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${BULKSMS_API_TOKEN}`,
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json'
+                },
+                body: JSON.stringify({
+                    from: BULKSMS_SENDER_ID,
+                    to: phoneNumber,
+                    body: smsMessage,
+                    gateway: 'corporate'
+                }),
+                signal: AbortSignal.timeout(25000)
+            });
+            bulkSmsData = await bulkSmsResponse.json().catch(() => ({}));
+        } catch (providerError) {
+            // The provider may have accepted the message before the connection failed.
+            // Mark it unknown and block automatic retries to avoid duplicate SMS.
+            await supabase.from('sms_send_requests').update({
+                status: 'unknown',
+                error_message: 'Provider response was not received; delivery may have been accepted.',
+                updated_at: new Date().toISOString()
+            }).eq('request_ref', transferRef);
+            console.error('BulkSMS Nigeria response uncertain:', providerError.name || 'NetworkError');
+            return res.status(202).json({
+                success: false,
+                uncertain: true,
+                message: 'SMS status is unknown. Do not retry this transfer SMS; check BulkSMS campaigns first.'
+            });
+        }
 
-        const bulkSmsData = await bulkSmsResponse.json().catch(() => ({}));
         const providerAccepted = bulkSmsResponse.ok &&
             String(bulkSmsData.status || '').toLowerCase() === 'success' &&
             Boolean(bulkSmsData.data?.message_id);
 
         if (!providerAccepted) {
-            console.error('BulkSMS Nigeria request failed:', {
+            await supabase.from('sms_send_requests').update({
+                status: 'failed',
+                provider_status: String(bulkSmsData.status || bulkSmsResponse.status),
+                error_message: String(bulkSmsData.message || bulkSmsData.error?.message || 'Provider rejected request').slice(0, 500),
+                updated_at: new Date().toISOString()
+            }).eq('request_ref', transferRef);
+            console.error('BulkSMS Nigeria rejected request:', {
                 httpStatus: bulkSmsResponse.status,
                 code: bulkSmsData.code || bulkSmsData.error?.code || 'UNKNOWN',
                 message: bulkSmsData.message || bulkSmsData.error?.message || 'Unknown provider response'
             });
             return res.status(502).json({
                 success: false,
-                message: 'SMS send failed. No token was deducted.'
+                message: 'SMS provider did not accept the message. No token was deducted.'
             });
         }
 
-        // Deduct one token only after BulkSMS Nigeria confirms acceptance.
+        const messageId = bulkSmsData.data.message_id;
+        await supabase.from('sms_send_requests').update({
+            status: 'accepted',
+            provider_message_id: String(messageId),
+            provider_status: String(bulkSmsData.status || 'success'),
+            updated_at: new Date().toISOString()
+        }).eq('request_ref', transferRef);
+
         const newBalance = (tokenRow.token_balance || 0) - 1;
         const newUsed = (tokenRow.total_used || 0) + 1;
         const { error: updateError } = await supabase
@@ -1016,26 +1082,25 @@ This is an OPay Funder notification, not an official bank alert.`;
                 total_used: newUsed,
                 updated_at: new Date().toISOString()
             })
-            .eq('email', String(email).trim().toLowerCase());
-
+            .eq('email', normalizedEmail);
         if (updateError) {
             console.error('SMS token balance update failed after provider acceptance:', updateError.message);
             return res.status(500).json({
                 success: false,
                 message: 'SMS was accepted, but your token balance could not be updated. Please contact support.',
-                message_id: bulkSmsData.data.message_id || null
+                message_id: messageId
             });
         }
 
         return res.json({
             success: true,
-            message: 'SMS sent successfully',
+            message: 'SMS accepted by provider',
             new_balance: newBalance,
-            message_id: bulkSmsData.data.message_id || null
+            message_id: messageId
         });
     } catch (error) {
         console.error('SMS send error:', error.message);
-        return res.status(500).json({ success: false, message: 'Unable to send SMS right now. Please try again.' });
+        return res.status(500).json({ success: false, message: 'Unable to send SMS right now. If a campaign appeared, do not retry; contact support.' });
     }
 });
 
