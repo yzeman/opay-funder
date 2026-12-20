@@ -813,9 +813,8 @@ app.post('/api/login', async (req, res) => {
 // ========== SMS TOKEN SYSTEM ================
 // ============================================
 
-const TERMII_API_KEY = process.env.TERMII_API_KEY;
-const TERMII_BASE_URL = 'https://v4.api.termii.com';
-const TERMII_SENDER_ID = process.env.TERMII_SENDER_ID || 'Termii';
+const BULKSMS_API_TOKEN = process.env.BULKSMS_API_TOKEN;
+const BULKSMS_SENDER_ID = process.env.BULKSMS_SENDER_ID;
 
 // ============ GET TOKEN BALANCE ============
 app.post('/api/sms-tokens/get', async (req, res) => {
@@ -918,8 +917,8 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
     if (!email || !recipientAccount || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
         return res.status(400).json({ success: false, message: 'Valid email, recipient number and amount are required' });
     }
-    if (!TERMII_API_KEY || !TERMII_SENDER_ID) {
-        console.error('SMS service configuration is missing (TERMII_API_KEY or TERMII_SENDER_ID)');
+    if (!BULKSMS_API_TOKEN || !BULKSMS_SENDER_ID) {
+        console.error('BulkSMS Nigeria configuration is missing (BULKSMS_API_TOKEN or BULKSMS_SENDER_ID)');
         return res.status(503).json({ success: false, message: 'SMS service not configured' });
     }
 
@@ -966,38 +965,40 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
         const maskedAcct = cleanAcct.length >= 6
             ? cleanAcct.slice(0, 3) + '****' + cleanAcct.slice(-3)
             : cleanAcct;
-        const smsMessage = `CREDIT ALERT
-Acc:${maskedAcct}
-Amt:NGN${formattedAmount}
-Bal:Updated
-Date:${dateStr}
-From:${String(senderName || 'OPay User').slice(0, 60)}
-Ref:OPAY${Date.now().toString().slice(-8)}
-Powered by OPay Funder`;
+        const smsMessage = `OPAY FUNDER TRANSFER NOTIFICATION
+Account: ${maskedAcct}
+Amount: NGN${formattedAmount}
+Date: ${dateStr}
+From: ${String(senderName || 'OPay User').slice(0, 60)}
+Ref: OPAY${Date.now().toString().slice(-8)}
+This is an OPay Funder notification, not an official bank alert.`;
 
-        // Send through the Termii credentials already defined in the service environment.
-        const termiiResponse = await fetch('https://api.ng.termii.com/api/sms/send', {
+        // Transactional notification sent through BulkSMS Nigeria.
+        const bulkSmsResponse = await fetch('https://www.bulksmsnigeria.com/api/v2/sms', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers: {
+                Authorization: `Bearer ${BULKSMS_API_TOKEN}`,
+                'Content-Type': 'application/json',
+                Accept: 'application/json'
+            },
             body: JSON.stringify({
-                api_key: TERMII_API_KEY,
+                from: BULKSMS_SENDER_ID,
                 to: phoneNumber,
-                from: TERMII_SENDER_ID,
-                sms: smsMessage,
-                type: 'plain',
-                channel: 'generic'
+                body: smsMessage,
+                gateway: 'corporate'
             })
         });
 
-        const termiiData = await termiiResponse.json().catch(() => ({}));
-        const wasSent = termiiResponse.ok &&
-            (Boolean(termiiData.message_id) ||
-             String(termiiData.message || '').toLowerCase().includes('successfully sent'));
+        const bulkSmsData = await bulkSmsResponse.json().catch(() => ({}));
+        const providerAccepted = bulkSmsResponse.ok &&
+            String(bulkSmsData.status || '').toLowerCase() === 'success' &&
+            Boolean(bulkSmsData.data?.message_id);
 
-        if (!wasSent) {
-            console.error('Termii SMS request failed:', {
-                httpStatus: termiiResponse.status,
-                message: termiiData.message || termiiData.error || 'Unknown provider response'
+        if (!providerAccepted) {
+            console.error('BulkSMS Nigeria request failed:', {
+                httpStatus: bulkSmsResponse.status,
+                code: bulkSmsData.code || bulkSmsData.error?.code || 'UNKNOWN',
+                message: bulkSmsData.message || bulkSmsData.error?.message || 'Unknown provider response'
             });
             return res.status(502).json({
                 success: false,
@@ -1005,7 +1006,7 @@ Powered by OPay Funder`;
             });
         }
 
-        // Deduct one token only after Termii confirms acceptance.
+        // Deduct one token only after BulkSMS Nigeria confirms acceptance.
         const newBalance = (tokenRow.token_balance || 0) - 1;
         const newUsed = (tokenRow.total_used || 0) + 1;
         const { error: updateError } = await supabase
@@ -1022,7 +1023,7 @@ Powered by OPay Funder`;
             return res.status(500).json({
                 success: false,
                 message: 'SMS was accepted, but your token balance could not be updated. Please contact support.',
-                message_id: termiiData.message_id || null
+                message_id: bulkSmsData.data.message_id || null
             });
         }
 
@@ -1030,7 +1031,7 @@ Powered by OPay Funder`;
             success: true,
             message: 'SMS sent successfully',
             new_balance: newBalance,
-            message_id: termiiData.message_id || null
+            message_id: bulkSmsData.data.message_id || null
         });
     } catch (error) {
         console.error('SMS send error:', error.message);
