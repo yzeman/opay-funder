@@ -925,6 +925,7 @@ window.sendSmsAlertIfEnabled = async function(data) {
                 recipientName: data.recipientName,
                 amount: data.amount,
                 senderName: data.senderName,
+                bankName: data.bankName || 'OPay',
                 userTier: tier
             })
         });
