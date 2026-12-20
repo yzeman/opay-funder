@@ -908,7 +908,7 @@ app.post('/api/sms-tokens/verify-purchase', async (req, res) => {
 
 // ============ USE TOKEN + SEND SMS ============
 app.post('/api/sms-tokens/use-and-send', async (req, res) => {
-    const { email, recipientAccount, amount, senderName, userTier, requestRef } = req.body || {};
+    const { email, recipientAccount, amount, senderName, userTier, requestRef, bankName } = req.body || {};
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const transferRef = String(requestRef || '').trim();
 
@@ -993,18 +993,24 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
         });
         const now = new Date();
         const dateStr = now.toLocaleString('en-GB', {
+            timeZone: 'Africa/Lagos',
             day: '2-digit', month: 'short', year: 'numeric',
             hour: '2-digit', minute: '2-digit', hour12: false
-        }).replace(',', '');
+        }).replace(',', '').replace(/ /g, '-').replace(/-([0-9]{4})-/, '-$1 ');
         const cleanAcct = String(recipientAccount).replace(/\D/g, '');
         const maskedAcct = cleanAcct.length >= 6
             ? cleanAcct.slice(0, 3) + '****' + cleanAcct.slice(-3)
             : cleanAcct;
-        const smsMessage = `OPay: NGN${formattedAmount} received.
-Acct: ${maskedAcct}
-Date: ${dateStr}
-From: ${String(senderName || 'OPay User').slice(0, 60)}
-Ref: ${transferRef}`;
+        const firstName = String(senderName || 'OPay User').trim().split(/\s+/)[0] || 'OPay';
+        const safeBankName = String(bankName || 'OPay').trim().slice(0, 30) || 'OPay';
+        const smsMessage = `CREDIT ALERT
+
+${safeBankName}
+Acc:${maskedAcct}
+Amt:NGN${formattedAmount}
+Date:${dateStr}
+From:${firstName}
+Ref:${transferRef}`;
 
         let bulkSmsResponse;
         let bulkSmsData = {};
