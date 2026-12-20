@@ -547,7 +547,8 @@
                         recipientName: recipient.name,
                         amount: currentAmount,
                         senderName: currentUser?.account_name || 'OPay User',
-                        transferRef: transactionData.ref
+                        transferRef: transactionData.ref,
+                        bankName: 'OPay'
                     });
                 }
 
