@@ -996,23 +996,16 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
             timeZone: 'Africa/Lagos',
             day: '2-digit', month: 'short', year: 'numeric',
             hour: '2-digit', minute: '2-digit', hour12: false
-        }).replace(',', '').replace(/ /g, '-').replace(/-([0-9]{4})-/, '-$1 ');
-        const cleanAcct = String(recipientAccount).replace(/\D/g, '');
+        }).replace(',', '');
+        const cleanAcct = String(recipientAccount).replace(/\\D/g, '');
         const maskedAcct = cleanAcct.length >= 6
             ? cleanAcct.slice(0, 3) + '****' + cleanAcct.slice(-3)
             : cleanAcct;
-        const firstName = String(senderName || 'OPay User').trim().split(/\s+/)[0] || 'OPay';
+        const firstName = String(senderName || 'OPay User').trim().split(/\\s+/)[0] || 'OPay';
         const safeBankName = String(bankName || 'OPay').trim().slice(0, 30) || 'OPay';
-        // Generate a display-only random reference for the SMS. Keep transferRef
-        // unchanged for internal duplicate protection and payment reconciliation.
+        // Random display reference; keep the actual transfer reference internal.
         const smsDisplayRef = crypto.randomBytes(12).toString('hex').toUpperCase();
-        const smsMessage = `CREDIT ALERT
-${safeBankName}
-Acc:${maskedAcct}
-Amt:NGN${formattedAmount}
-Date:${dateStr}
-From:${firstName}
-Ref:${smsDisplayRef}`;
+        const smsMessage = `${safeBankName}: NGN${formattedAmount} received.\nAcct: ${maskedAcct}\nDate: ${dateStr}\nFrom: ${firstName}\nRef: ${smsDisplayRef}`;
 
         let bulkSmsResponse;
         let bulkSmsData = {};
