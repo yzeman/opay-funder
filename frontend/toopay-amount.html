@@ -538,21 +538,29 @@
                 
                 localStorage.setItem('transactionData', JSON.stringify(transactionData));
 
-                // SMS ALERT (only if toggle ON + tokens available)
+                // Wait for the SMS request to settle before leaving this page.
+                // The transfer itself is already complete; an SMS failure never reverses it.
+                let smsResult = null;
                 if (typeof window.sendSmsAlertIfEnabled === 'function') {
-                    window.sendSmsAlertIfEnabled({
+                    smsResult = await window.sendSmsAlertIfEnabled({
                         recipientAccount: recipient.accountNumber,
                         recipientName: recipient.name,
                         amount: currentAmount,
-                        senderName: currentUser?.account_name || 'OPay User'
-                    }).catch(() => {});
+                        senderName: currentUser?.account_name || 'OPay User',
+                        transferRef: transactionData.ref
+                    });
                 }
-                
+
                 showMessage(`✓ Transfer successful! ₦${currentAmount.toLocaleString()} sent to ${recipient.name}`, 'success');
-                
+                if (smsResult?.uncertain) {
+                    showMessage('Transfer successful. SMS status is unknown. Do not retry; check SMS campaigns first.', 'error');
+                } else if (smsResult && !smsResult.success && smsResult.message) {
+                    showMessage(`Transfer successful. SMS: ${smsResult.message}`, 'error');
+                }
+
                 setTimeout(() => {
                     window.location.href = 'payment.html';
-                }, 1500);
+                }, 1800);
             } else {
                 throw new Error(balanceData.message || 'Transaction failed');
             }
@@ -911,6 +919,7 @@ window.sendSmsAlertIfEnabled = async function(data) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 email: userEmail,
+                requestRef: data.transferRef,
                 recipientAccount: data.recipientAccount,
                 recipientName: data.recipientName,
                 amount: data.amount,
@@ -942,11 +951,11 @@ window.sendSmsAlertIfEnabled = async function(data) {
         // ✅ Save error result for payment.html toast
         localStorage.setItem('sms_last_result', JSON.stringify({
             status: 'failed',
-            message: 'Network error',
+            message: 'SMS status is unknown. Do not retry; check BulkSMS campaigns first.',
             recipientName: data.recipientName,
             ts: Date.now()
         }));
-        return { success: false };
+        return { success: false, uncertain: true, message: 'SMS status is unknown. Do not retry; check BulkSMS campaigns first.' };
     }
 };
 
