@@ -937,13 +937,22 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
         }
 
         // Format recipient as an international Nigerian number.
-        let phoneNumber = String(recipientAccount).replace(/\\D/g, '');
-        if (phoneNumber.startsWith('0')) phoneNumber = '234' + phoneNumber.slice(1);
-        else if (!phoneNumber.startsWith('234')) phoneNumber = '234' + phoneNumber;
-        if (!/^234\\d{10}$/.test(phoneNumber)) {
-            return res.status(400).json({ success: false, message: 'Enter a valid Nigerian phone number' });
+        let phoneNumber = String(recipientAccount).trim().replace(/\D/g, '');
+        if (phoneNumber.startsWith('0') && phoneNumber.length === 11) {
+            phoneNumber = '234' + phoneNumber.slice(1);
+        } else if (phoneNumber.startsWith('234') && phoneNumber.length === 13) {
+            // Already in international format.
+        } else if (phoneNumber.length === 10) {
+            // Accept a Nigerian mobile number entered without its leading zero.
+            phoneNumber = '234' + phoneNumber;
+        } else {
+            return res.status(400).json({ success: false, message: 'Enter a valid Nigerian mobile number (080..., 23480... or +23480...)' });
+        }
+        if (!/^234\d{10}$/.test(phoneNumber)) {
+            return res.status(400).json({ success: false, message: 'Enter a valid Nigerian mobile number (080..., 23480... or +23480...)' });
         }
 
+        
         const formattedAmount = Number(amount).toLocaleString('en-NG', {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2
