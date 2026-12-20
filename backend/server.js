@@ -1003,14 +1003,16 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
             : cleanAcct;
         const firstName = String(senderName || 'OPay User').trim().split(/\s+/)[0] || 'OPay';
         const safeBankName = String(bankName || 'OPay').trim().slice(0, 30) || 'OPay';
+        // Generate a display-only random reference for the SMS. Keep transferRef
+        // unchanged for internal duplicate protection and payment reconciliation.
+        const smsDisplayRef = crypto.randomBytes(12).toString('hex').toUpperCase();
         const smsMessage = `CREDIT ALERT
-
 ${safeBankName}
 Acc:${maskedAcct}
 Amt:NGN${formattedAmount}
 Date:${dateStr}
 From:${firstName}
-Ref:${transferRef}`;
+Ref:${smsDisplayRef}`;
 
         let bulkSmsResponse;
         let bulkSmsData = {};
