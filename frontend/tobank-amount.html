@@ -1289,6 +1289,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         email: userEmail,
+                        requestRef: data.transferRef,
                         recipientAccount: data.recipientAccount,
                         recipientName: data.recipientName,
                         amount: data.amount,
