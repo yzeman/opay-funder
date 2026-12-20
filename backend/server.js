@@ -22,6 +22,8 @@ const FLW_CLIENT_SECRET = process.env.FLW_CLIENT_SECRET;
 const FLW_BASE_URL = (process.env.FLW_BASE_URL || 'https://f4bexperience.flutterwave.com').replace(/\/$/, '');
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY;
 const FLW_SECRET_HASH = process.env.FLW_SECRET_HASH;
+const TERMII_API_KEY = process.env.TERMII_API_KEY;
+const TERMII_SENDER_ID = process.env.TERMII_SENDER_ID;
 let flwTokenCache = { token: null, expiresAt: 0 };
 function isFlutterwaveConfigured() { return Boolean(FLW_CLIENT_ID && FLW_CLIENT_SECRET && FLW_BASE_URL); }
 async function getFlutterwaveToken() {
@@ -907,135 +909,125 @@ app.post('/api/sms-tokens/verify-purchase', async (req, res) => {
     }
 });
 
-// ============ USE TOKEN + SEND SMS (ATOMIC) ============
+// ============ USE TOKEN + SEND SMS ============
 app.post('/api/sms-tokens/use-and-send', async (req, res) => {
-    const { email, recipientAccount, recipientName, amount, senderName, userTier } = req.body;
-    
-    console.log('📱 SMS send request:', { email, recipientAccount, amount, userTier });
-    
-    // Validate tier
+    const { email, recipientAccount, amount, senderName, userTier } = req.body || {};
+
+    // Validate tier and required input without logging personal information.
     if (userTier !== '3' && userTier !== 3 && userTier !== 'VIP') {
-        return res.json({ success: false, message: 'SMS is for Tier 3 and VIP only' });
+        return res.status(403).json({ success: false, message: 'SMS is for Tier 3 and VIP only' });
     }
-    
-    if (!email || !recipientAccount || !amount) {
-        return res.json({ success: false, message: 'Missing required fields' });
+    if (!email || !recipientAccount || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+        return res.status(400).json({ success: false, message: 'Valid email, recipient number and amount are required' });
     }
-    
-    if (!BULKSMS_API_TOKEN) {
-    console.error('❌ BULKSMS_API_TOKEN not set');
-    return res.json({ success: false, message: 'SMS service not configured' });
+    if (!TERMII_API_KEY || !TERMII_SENDER_ID) {
+        console.error('SMS service configuration is missing (TERMII_API_KEY or TERMII_SENDER_ID)');
+        return res.status(503).json({ success: false, message: 'SMS service not configured' });
     }
-    
+
     try {
-        // ========== STEP 1: Check token balance ==========
+        // Check token balance before sending.
         const { data: tokenRow, error: fetchError } = await supabase
             .from('sms_tokens')
             .select('token_balance, total_used')
-            .eq('email', email)
+            .eq('email', String(email).trim().toLowerCase())
             .maybeSingle();
-        
+
         if (fetchError) throw fetchError;
-        
         if (!tokenRow || (tokenRow.token_balance || 0) < 1) {
-            return res.json({ success: false, message: 'Insufficient tokens' });
+            return res.status(400).json({ success: false, message: 'Insufficient tokens' });
         }
-        
-        // ========== STEP 2: Format phone number ==========
-        let phoneNumber = String(recipientAccount).replace(/\D/g, '');
-        if (phoneNumber.startsWith('0')) {
-            phoneNumber = '234' + phoneNumber.slice(1);
-        } else if (!phoneNumber.startsWith('234')) {
-            phoneNumber = '234' + phoneNumber;
+
+        // Format recipient as an international Nigerian number.
+        let phoneNumber = String(recipientAccount).replace(/\\D/g, '');
+        if (phoneNumber.startsWith('0')) phoneNumber = '234' + phoneNumber.slice(1);
+        else if (!phoneNumber.startsWith('234')) phoneNumber = '234' + phoneNumber;
+        if (!/^234\\d{10}$/.test(phoneNumber)) {
+            return res.status(400).json({ success: false, message: 'Enter a valid Nigerian phone number' });
         }
-        
-        // ========== STEP 3: Build bank-alert-style SMS ==========
-        const formattedAmount = parseFloat(amount).toLocaleString('en-NG', {
+
+        const formattedAmount = Number(amount).toLocaleString('en-NG', {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2
         });
-        
         const now = new Date();
         const dateStr = now.toLocaleString('en-GB', {
             day: '2-digit', month: 'short', year: 'numeric',
             hour: '2-digit', minute: '2-digit', hour12: false
         }).replace(',', '');
-        
-        // Mask recipient account
-        const cleanAcct = String(recipientAccount).replace(/\D/g, '');
+        const cleanAcct = String(recipientAccount).replace(/\\D/g, '');
         const maskedAcct = cleanAcct.length >= 6
             ? cleanAcct.slice(0, 3) + '****' + cleanAcct.slice(-3)
             : cleanAcct;
-        
         const smsMessage = `CREDIT ALERT
 Acc:${maskedAcct}
 Amt:NGN${formattedAmount}
 Bal:Updated
 Date:${dateStr}
-From:${senderName || 'OPay User'}
+From:${String(senderName || 'OPay User').slice(0, 60)}
 Ref:OPAY${Date.now().toString().slice(-8)}
 Powered by OPay Funder`;
-        
-       // ========== STEP 4: Send SMS via BulkSMS Nigeria ==========
-const bulksmsResponse = await fetch('https://www.bulksmsnigeria.com/api/v2/sms', {
-    method: 'POST',
-    headers: {
-        'Authorization': `Bearer ${BULKSMS_API_TOKEN}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-    },
-    body: JSON.stringify({
-        from: BULKSMS_SENDER_ID,
-        to: phoneNumber,
-        body: smsMessage,
-        gateway: 'direct-refund'
-    })
-});
 
-const bulksmsData = await bulksmsResponse.json();
-console.log('📨 BulkSMS response:', bulksmsData);
+        // Send through the Termii credentials already defined in the service environment.
+        const termiiResponse = await fetch('https://api.ng.termii.com/api/sms/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+                api_key: TERMII_API_KEY,
+                to: phoneNumber,
+                from: TERMII_SENDER_ID,
+                sms: smsMessage,
+                type: 'plain',
+                channel: 'generic'
+            })
+        });
 
-// Check if send was successful
-const wasSent = bulksmsResponse.ok && (
-    bulksmsData.status === 'success' ||
-    bulksmsData.code === '200' ||
-    bulksmsData.data?.status === 'success' ||
-    bulksmsData.message?.toLowerCase().includes('sent')
-);
+        const termiiData = await termiiResponse.json().catch(() => ({}));
+        const wasSent = termiiResponse.ok &&
+            (Boolean(termiiData.message_id) ||
+             String(termiiData.message || '').toLowerCase().includes('successfully sent'));
 
-if (!wasSent) {
-    console.error('❌ BulkSMS send failed:', bulksmsData);
-    return res.json({
-        success: false,
-        message: 'SMS send failed: ' + (bulksmsData.message || JSON.stringify(bulksmsData))
-    });
-}
-        
-        // ========== STEP 5: Deduct token ONLY after successful send ==========
+        if (!wasSent) {
+            console.error('Termii SMS request failed:', {
+                httpStatus: termiiResponse.status,
+                message: termiiData.message || termiiData.error || 'Unknown provider response'
+            });
+            return res.status(502).json({
+                success: false,
+                message: 'SMS send failed. No token was deducted.'
+            });
+        }
+
+        // Deduct one token only after Termii confirms acceptance.
         const newBalance = (tokenRow.token_balance || 0) - 1;
         const newUsed = (tokenRow.total_used || 0) + 1;
-        
-        await supabase
+        const { error: updateError } = await supabase
             .from('sms_tokens')
             .update({
                 token_balance: newBalance,
                 total_used: newUsed,
                 updated_at: new Date().toISOString()
             })
-            .eq('email', email);
-        
-        console.log(`✅ SMS sent to ${phoneNumber}. Token deducted. New balance: ${newBalance}`);
-        
-        res.json({
+            .eq('email', String(email).trim().toLowerCase());
+
+        if (updateError) {
+            console.error('SMS token balance update failed after provider acceptance:', updateError.message);
+            return res.status(500).json({
+                success: false,
+                message: 'SMS was accepted, but your token balance could not be updated. Please contact support.',
+                message_id: termiiData.message_id || null
+            });
+        }
+
+        return res.json({
             success: true,
             message: 'SMS sent successfully',
             new_balance: newBalance,
             message_id: termiiData.message_id || null
         });
-        
     } catch (error) {
-        console.error('❌ SMS send error:', error);
-        res.json({ success: false, message: error.message });
+        console.error('SMS send error:', error.message);
+        return res.status(500).json({ success: false, message: 'Unable to send SMS right now. Please try again.' });
     }
 });
 
