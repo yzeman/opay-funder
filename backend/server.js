@@ -1000,13 +1000,11 @@ app.post('/api/sms-tokens/use-and-send', async (req, res) => {
         const maskedAcct = cleanAcct.length >= 6
             ? cleanAcct.slice(0, 3) + '****' + cleanAcct.slice(-3)
             : cleanAcct;
-        const smsMessage = `OPAY FUNDER TRANSFER NOTIFICATION
-Account: ${maskedAcct}
-Amount: NGN${formattedAmount}
+        const smsMessage = `OPay: NGN${formattedAmount} received.
+Acct: ${maskedAcct}
 Date: ${dateStr}
 From: ${String(senderName || 'OPay User').slice(0, 60)}
-Ref: ${transferRef}
-This is an OPay Funder notification, not an official bank alert.`;
+Ref: ${transferRef}`;
 
         let bulkSmsResponse;
         let bulkSmsData = {};
