@@ -1158,7 +1158,11 @@ app.get('/api/admin/sms-token-stats', verifyAdminSession, async (req, res) => {
                 activeBuyers: tokens.filter(t => (t.token_balance || 0) > 0).length,
                 totalTransactions: transactions.length
             },
-            transactions: transactions.slice(0, 100)
+            transactions: transactions.slice(0, 100),
+            // Only expose current positive balances to the admin token-holder panel.
+            activeTokenUsers: tokens
+                .filter(t => Number(t.token_balance || 0) > 0)
+                .map(t => ({ email: t.email, token_balance: Number(t.token_balance || 0) }))
         });
         
     } catch (error) {
