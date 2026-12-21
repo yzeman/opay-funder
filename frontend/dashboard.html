@@ -445,8 +445,10 @@ async function loadProfilePicture() {
         if (data.success && data.profile && data.profile.profile_picture) {
             profileImg.src = data.profile.profile_picture;
             localStorage.setItem('profile_picture', data.profile.profile_picture);
+            currentUser.profile_picture = data.profile.profile_picture;
+            localStorage.setItem('loggedInUser', JSON.stringify(currentUser));
         } else {
-            const localPic = localStorage.getItem('profile_picture');
+            const localPic = currentUser.profile_picture || localStorage.getItem('profile_picture');
             if (localPic) {
                 profileImg.src = localPic;
             } else {
