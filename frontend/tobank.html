@@ -749,7 +749,9 @@
     };
 
     function getBankLogo(bankName) {
-        return bankLogoMap[bankName] || 'images/opay.png';
+        const name = String(bankName || '').trim();
+        if (name.toLowerCase().includes('moniepoint')) return 'images/moniepoint.png';
+        return bankLogoMap[name] || 'images/opay.png';
     }
 
     // DOM Elements
