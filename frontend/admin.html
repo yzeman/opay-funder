@@ -2026,7 +2026,7 @@
                 .sort((a, b) => Number(b.token_balance) - Number(a.token_balance))
                 .map(user => {
                     const account = (allUsers || []).find(item => String(item.email || '').toLowerCase() === String(user.email || '').toLowerCase());
-                    const displayName = account?.full_name || account?.name || user.email || 'User';
+                    const displayName = account?.account_name || account?.full_name || account?.name || 'User';
                     const safeName = String(displayName).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
                     const safeEmail = String(user.email || '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
                     return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:1px solid #eee8ff;border-radius:10px;padding:10px 12px;">
