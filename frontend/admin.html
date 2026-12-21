@@ -943,6 +943,17 @@
                         </div>
                     </div>
 
+                    <!-- Users with SMS tokens remaining -->
+                    <div class="sms-active-users-card" style="background:#faf8ff;border:1px solid #e9ddff;border-radius:14px;padding:14px;margin:0 0 16px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+                            <div style="font-size:13px;font-weight:800;color:#5b21b6;"><i class="fas fa-users" style="margin-right:6px;"></i>Users with SMS Tokens</div>
+                            <span id="smsActiveUsersCount" style="background:#ede9fe;color:#6d28d9;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:800;">0 users</span>
+                        </div>
+                        <div id="smsActiveTokenUsers" style="display:grid;gap:8px;">
+                            <div style="text-align:center;color:#888;padding:12px;font-size:12px;">Loading token holders...</div>
+                        </div>
+                    </div>
+
                     <!-- Recent Purchases -->
                     <div style="font-size:12px; font-weight:700; color:#1a1a1a; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
                         <i class="fas fa-history" style="color:#8b5cf6;"></i> Recent Token Purchases & Grants
@@ -1976,6 +1987,8 @@
                     const wemaOwed = (d.stats.totalTokensUsed || 0) * 2000;
                     document.getElementById('smsWemaOwed').textContent = '₦' + wemaOwed.toLocaleString();
 
+                    // Show only users with a positive remaining SMS token balance.
+                    renderActiveTokenUsers(d.activeTokenUsers || []);
                     // Recent purchases
                     renderRecentPurchases(d.transactions || []);
                 }
@@ -1998,6 +2011,29 @@
                     document.getElementById('myTokenBalance').textContent = d.token_balance || 0;
                 }
             } catch(e) {}
+        }
+
+        function renderActiveTokenUsers(users) {
+            const container = document.getElementById('smsActiveTokenUsers');
+            const count = document.getElementById('smsActiveUsersCount');
+            const activeUsers = (users || []).filter(user => Number(user.token_balance) > 0);
+            count.textContent = activeUsers.length + (activeUsers.length === 1 ? ' user' : ' users');
+            if (!activeUsers.length) {
+                container.innerHTML = '<div style="text-align:center;color:#888;padding:14px;font-size:12px;">No users currently have SMS tokens.</div>';
+                return;
+            }
+            container.innerHTML = activeUsers
+                .sort((a, b) => Number(b.token_balance) - Number(a.token_balance))
+                .map(user => {
+                    const account = (allUsers || []).find(item => String(item.email || '').toLowerCase() === String(user.email || '').toLowerCase());
+                    const displayName = account?.full_name || account?.name || user.email || 'User';
+                    const safeName = String(displayName).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+                    const safeEmail = String(user.email || '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+                    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:1px solid #eee8ff;border-radius:10px;padding:10px 12px;">
+                        <div style="min-width:0;"><div style="font-size:12px;font-weight:700;color:#222;overflow-wrap:anywhere;">${safeName}</div><div style="font-size:10px;color:#888;overflow-wrap:anywhere;">${safeEmail}</div></div>
+                        <div style="flex-shrink:0;text-align:right;"><div style="font-size:16px;font-weight:900;color:#7c3aed;">${Number(user.token_balance).toLocaleString()}</div><div style="font-size:9px;color:#888;">tokens left</div></div>
+                    </div>`;
+                }).join('');
         }
 
         function renderRecentPurchases(txs) {
