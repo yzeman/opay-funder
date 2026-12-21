@@ -750,7 +750,9 @@
 
     function getBankLogo(bankName) {
         const name = String(bankName || '').trim();
-        if (name.toLowerCase().includes('moniepoint')) return 'images/moniepoint.png';
+        const normalizedName = name.toLowerCase();
+        if (normalizedName.includes('moniepoint')) return 'images/moniepoint.png';
+        if (normalizedName.includes('palmpay')) return 'images/palmpay.png';
         return bankLogoMap[name] || 'images/opay.png';
     }
 
