@@ -434,6 +434,7 @@
                     const userData = JSON.parse(localStorage.getItem('loggedInUser'));
                     userData.profile_picture = base64Image;
                     localStorage.setItem('loggedInUser', JSON.stringify(userData));
+                    localStorage.setItem('profile_picture', base64Image);
                     renderProfile();
                 }
                 return data;
@@ -465,8 +466,12 @@
                     const reader = new FileReader();
                     reader.onload = async (event) => {
                         const base64 = event.target.result;
-                        await updateProfilePicture(base64);
-                        localStorage.setItem('profile_picture', base64);
+                        const result = await updateProfilePicture(base64);
+                        if (result.success) {
+                            Swal.fire({ icon: 'success', title: 'Profile photo saved', text: 'Your photo will now appear on your dashboard.', timer: 1800, showConfirmButton: false });
+                        } else {
+                            Swal.fire({ icon: 'error', title: 'Upload failed', text: result.message || 'Your profile photo could not be saved. Please try again.' });
+                        }
                     };
                     reader.readAsDataURL(file);
                 }
@@ -559,7 +564,7 @@
         function renderProfile() {
             const container = document.getElementById('profileContent');
             const firstLetter = profileData.account_name.charAt(0).toUpperCase();
-            const profilePic = profileData.profile_picture || localStorage.getItem('profile_picture');
+            const profilePic = profileData.profile_picture || currentUser.profile_picture || localStorage.getItem('profile_picture') || 'images/profile.jpg';
             
             // ✅ UPDATED: Tier display — "Free" → "Not Activated"
             let tierDisplay = '⚪ Not Activated';
@@ -582,7 +587,7 @@
                 <!-- Profile Card -->
                 <div class="profile-card">
                     <div class="profile-avatar" id="avatarContainer">
-                        ${profilePic ? `<img src="${profilePic}" alt="Profile">` : `<span id="avatarLetter">${firstLetter}</span>`}
+                        <img src="${profilePic}" alt="Profile" onerror="this.onerror=null; this.src='images/profile.jpg';">
                         <div class="camera-icon" onclick="handleImageUpload()">
                             <i class="fas fa-camera"></i>
                         </div>
