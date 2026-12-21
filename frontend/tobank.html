@@ -708,44 +708,27 @@
     const BACKEND_URL = 'https://opay-backend-api-pncl.onrender.com';
     
     // Bank Logo Map for Recent Items
+    // Only reference logo files that actually exist in frontend/images.
     const bankLogoMap = {
         'Access Bank': 'images/access.png',
-        'Citibank Nigeria': 'images/citibank.png',
         'Ecobank Nigeria': 'images/ecobank.png',
         'Ecobank': 'images/ecobank.png',
-        'FCMB': 'images/fcmb.png',
-        'Fidelity Bank': 'images/fidelity.png',
-        'First Bank of Nigeria': 'images/firstbank.png',
-        'First Bank': 'images/firstbank.png',
-        'Globus Bank': 'images/globus.png',
+        'First Bank of Nigeria': 'images/first.png',
+        'First Bank': 'images/first.png',
         'GTBank': 'images/gt.png',
         'Guaranty Trust Bank': 'images/gt.png',
-        'Heritage Bank': 'images/heritage.png',
-        'Jaiz Bank': 'images/jaiz.png',
         'Keystone Bank': 'images/keystone.png',
         'Polaris Bank': 'images/polaris.png',
-        'Providus Bank': 'images/providus.png',
-        'Stanbic IBTC Bank': 'images/stanbic.png',
-        'Standard Chartered Bank': 'images/standardchartered.png',
         'Sterling Bank': 'images/sterling.png',
-        'SunTrust Bank': 'images/suntrust.png',
-        'Titan Trust Bank': 'images/titantrust.png',
         'UBA': 'images/uba.png',
         'United Bank for Africa': 'images/uba.png',
         'Union Bank': 'images/union.png',
-        'Unity Bank': 'images/unity.png',
         'Wema Bank': 'images/wema.png',
         'Zenith Bank': 'images/zenith.png',
         'OPay': 'images/opay.png',
         'Moniepoint': 'images/moniepoint.png',
         'PalmPay': 'images/palmpay.png',
-        'Paga': 'images/paga.png',
-        'Kuda Bank': 'images/kuda.png',
-        'Kuda': 'images/kuda.png',
-        'Carbon': 'images/carbon.png',
-        'V Bank': 'images/vbank.png',
-        'Sparkle': 'images/sparkle.png',
-        'FairMoney': 'images/fairmoney.png'
+        'Paga': 'images/paga.png'
     };
 
     function getBankLogo(bankName) {
@@ -753,6 +736,18 @@
         const normalizedName = name.toLowerCase();
         if (normalizedName.includes('moniepoint')) return 'images/moniepoint.png';
         if (normalizedName.includes('palmpay')) return 'images/palmpay.png';
+        if (normalizedName.includes('ecobank')) return 'images/ecobank.png';
+        if (normalizedName.includes('first bank')) return 'images/first.png';
+        if (normalizedName.includes('guaranty trust') || normalizedName.includes('gtbank')) return 'images/gt.png';
+        if (normalizedName.includes('access bank')) return 'images/access.png';
+        if (normalizedName.includes('keystone')) return 'images/keystone.png';
+        if (normalizedName.includes('polaris')) return 'images/polaris.png';
+        if (normalizedName.includes('sterling')) return 'images/sterling.png';
+        if (normalizedName.includes('united bank for africa') || normalizedName === 'uba') return 'images/uba.png';
+        if (normalizedName.includes('union bank')) return 'images/union.png';
+        if (normalizedName.includes('wema')) return 'images/wema.png';
+        if (normalizedName.includes('zenith')) return 'images/zenith.png';
+        if (normalizedName.includes('paga')) return 'images/paga.png';
         return bankLogoMap[name] || 'images/opay.png';
     }
 
