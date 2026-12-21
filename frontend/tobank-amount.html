@@ -954,7 +954,8 @@
             if (balanceData.success) {
                 // Save to recents
                 let recents = JSON.parse(localStorage.getItem('bankRecents') || '[]');
-                recents = recents.filter(r => r.account !== recipient.accountNumber);
+                const sameRecipient = (r) => String(r.account || '').replace(/\D/g, '') === String(recipient.accountNumber || '').replace(/\D/g, '') && String(r.bank || '').trim().toLowerCase() === String(recipient.bank || '').trim().toLowerCase();
+                recents = recents.filter(r => !sameRecipient(r));
                 recents.unshift({ name: recipient.name, account: recipient.accountNumber, bank: recipient.bank });
                 recents = recents.slice(0, 10);
                 localStorage.setItem('bankRecents', JSON.stringify(recents));
