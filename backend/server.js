@@ -1334,6 +1334,17 @@ app.post('/api/flutterwave-webhook', async (req, res) => {
 // Verify activation code (hidden from frontend)
 const KUDA_ACTIVATION_CODE = "kkudderfunds";
 
+// Return the exact Nigerian bank names and codes supplied by Flutterwave.
+app.get('/api/kuda/banks', async (req, res) => {
+    try {
+        const banks = await getFlutterwaveBanks();
+        return res.json({ success: true, banks: banks.map(bank => ({ name: bank.name, code: bank.code })) });
+    } catch (error) {
+        console.error('Kuda bank list error:', error.message);
+        return res.status(502).json({ success: false, message: 'Could not retrieve Flutterwave bank list.' });
+    }
+});
+
 // Resolve account name using Flutterwave v4
 app.post('/api/kuda/resolve-account', async (req, res) => {
     const { account_number, bank_code } = req.body || {};
