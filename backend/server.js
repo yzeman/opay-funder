@@ -1337,13 +1337,12 @@ const KUDA_ACTIVATION_CODE = "kkudderfunds";
 // Resolve account name using Flutterwave v4
 app.post('/api/kuda/resolve-account', async (req, res) => {
     const { account_number, bank_code } = req.body || {};
-    const aliases = {
-        'Access Bank': '044', 'Ecobank': '050', 'First Bank': '011', 'GT Bank': '058',
-        'Keystone Bank': '082', 'Kuda': '999995', 'Kuda Bank': '999995',
-        'Moniepoint': '999991', 'Opay': '999992', 'OPay': '999992',
-        'Paga': '999994', 'Palmpay': '999993', 'PalmPay': '999993',
-        'Polaris Bank': '076', 'Sterling Bank': '232', 'UBA': '033',
-        'Union Bank': '032', 'Wema Bank': '035', 'Zenith Bank': '057'
+    const bankAliases = {
+        'Kuda': ['kuda'],
+        'Opay': ['opay'],
+        'Moniepoint': ['moniepoint'],
+        'Palmpay': ['palmpay', 'palm pay'],
+        'Paga': ['paga']
     };
 
     try {
@@ -1355,28 +1354,29 @@ app.post('/api/kuda/resolve-account', async (req, res) => {
         }
 
         const requested = String(bank_code).trim();
-        const mappedCode = aliases[requested] || requested;
-        const walletCodes = new Set(['999990', '999991', '999992', '999993', '999994', '999995', '999996', '999997', '999998', '999999']);
-        let code = mappedCode;
+        const codeAliases = {
+            'Access Bank': '044', 'Ecobank': '050', 'First Bank': '011', 'GT Bank': '058',
+            'Keystone Bank': '082', 'Polaris Bank': '076', 'Sterling Bank': '232',
+            'UBA': '033', 'Union Bank': '032', 'Wema Bank': '035', 'Zenith Bank': '057'
+        };
+        const mappedCode = codeAliases[requested] || requested;
+        const banks = await getFlutterwaveBanks();
+        const keywords = bankAliases[requested] || [requested.toLowerCase()];
+        const selectedBank = banks.find(bank => String(bank.code) === mappedCode) ||
+            banks.find(bank => keywords.some(keyword => bank.name.toLowerCase().includes(keyword)));
 
-        // Digital-wallet codes must be resolved directly; they may not appear in Flutterwave's traditional bank list.
-        if (!walletCodes.has(mappedCode)) {
-            const banks = await getFlutterwaveBanks();
-            const selectedBank = banks.find(bank =>
-                String(bank.code) === mappedCode ||
-                bank.name.trim().toLowerCase() === requested.toLowerCase()
-            );
-            if (!selectedBank) {
-                return res.status(400).json({ success: false, message: 'This bank is not currently supported for account verification' });
-            }
-            code = selectedBank.code;
+        if (!selectedBank) {
+            return res.status(400).json({
+                success: false,
+                message: 'Flutterwave does not currently list this bank for account verification. Please confirm the selected bank or use a supported bank.'
+            });
         }
 
-        const data = await resolveFlutterwaveAccount(account_number, code);
+        const data = await resolveFlutterwaveAccount(account_number, selectedBank.code);
         if (!data || !data.account_name) {
-            return res.status(400).json({ success: false, message: 'Account name could not be verified' });
+            return res.status(400).json({ success: false, message: 'Flutterwave could not verify this account. Check the account number and selected bank.' });
         }
-        return res.json({ success: true, account_name: data.account_name, account_number: data.account_number || account_number, bank_code: code });
+        return res.json({ success: true, account_name: data.account_name, account_number: data.account_number || account_number, bank_code: selectedBank.code, bank_name: selectedBank.name });
     } catch (error) {
         console.error('Flutterwave Kuda account resolve error:', error.message);
         return res.status(400).json({ success: false, message: error.message || 'Account not found' });
