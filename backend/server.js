@@ -1356,27 +1356,20 @@ app.post('/api/kuda/resolve-account', async (req, res) => {
 
         const requested = String(bank_code).trim();
         const mappedCode = aliases[requested] || requested;
+        const walletCodes = new Set(['999990', '999991', '999992', '999993', '999994', '999995', '999996', '999997', '999998', '999999']);
         let code = mappedCode;
 
-        // Flutterwave's live bank list is the source of truth for supported traditional banks.
-        const banks = await getFlutterwaveBanks();
-        const selectedBank = banks.find(bank =>
-            String(bank.code) === mappedCode ||
-            bank.name.trim().toLowerCase() === requested.toLowerCase()
-        );
-        if (selectedBank) {
-            code = selectedBank.code;
-        } else {
-            // Digital-wallet institution codes are not always included in the traditional bank list.
-            const walletCodes = {
-                '999990': '999990', '999991': '999991', '999992': '999992',
-                '999993': '999993', '999994': '999994', '999995': '999995',
-                '999996': '999996', '999997': '999997', '999998': '999998', '999999': '999999'
-            };
-            if (!walletCodes[mappedCode]) {
+        // Digital-wallet codes must be resolved directly; they may not appear in Flutterwave's traditional bank list.
+        if (!walletCodes.has(mappedCode)) {
+            const banks = await getFlutterwaveBanks();
+            const selectedBank = banks.find(bank =>
+                String(bank.code) === mappedCode ||
+                bank.name.trim().toLowerCase() === requested.toLowerCase()
+            );
+            if (!selectedBank) {
                 return res.status(400).json({ success: false, message: 'This bank is not currently supported for account verification' });
             }
-            code = walletCodes[mappedCode];
+            code = selectedBank.code;
         }
 
         const data = await resolveFlutterwaveAccount(account_number, code);
