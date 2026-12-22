@@ -1346,7 +1346,7 @@ app.post('/api/kuda/resolve-account', async (req, res) => {
     };
 
     try {
-        if (!/^\\d{10}$/.test(String(account_number || ''))) {
+        if (!/^\d{10}$/.test(String(account_number || '').trim())) {
             return res.status(400).json({ success: false, message: 'Enter a valid 10-digit account number' });
         }
         if (bank_code === undefined || bank_code === null || String(bank_code).trim() === '') {
