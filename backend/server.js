@@ -182,39 +182,49 @@ app.post('/api/get-balance', async (req, res) => {
 
 // ============ UPDATE BALANCE ============
 app.post('/api/update-balance', async (req, res) => {
-    const { email, amount, operation } = req.body;
-    
+    const { email, amount, operation, transfer } = req.body;
     try {
         const { data: user, error: fetchError } = await supabase
             .from('users')
-            .select('account_balance')
+            .select('account_balance, account_name')
             .eq('email', email)
             .single();
-        
         if (fetchError) throw fetchError;
-        
-        let newBalance = user.account_balance || 70000.00;
-        
-        if (operation === 'add') {
-            newBalance += amount;
-        } else if (operation === 'deduct') {
-            newBalance -= amount;
+
+        const numericAmount = Number(amount);
+        if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+            return res.status(400).json({ success: false, message: 'Invalid amount' });
         }
-        
-        if (newBalance < 0) {
-            return res.json({ success: false, message: 'Insufficient balance' });
-        }
-        
+        let newBalance = Number(user.account_balance ?? 70000);
+        if (operation === 'add') newBalance += numericAmount;
+        else if (operation === 'deduct') newBalance -= numericAmount;
+        else return res.status(400).json({ success: false, message: 'Invalid operation' });
+
+        if (newBalance < 0) return res.json({ success: false, message: 'Insufficient balance' });
+
         const { error: updateError } = await supabase
-            .from('users')
-            .update({ account_balance: newBalance })
-            .eq('email', email);
-        
+            .from('users').update({ account_balance: newBalance }).eq('email', email);
         if (updateError) throw updateError;
-        
+
+        // Persist transfer activity centrally for the admin's latest-24 view.
+        if (operation === 'deduct' && transfer && transfer.reference) {
+            const { error: logError } = await supabase.from('transfer_records').insert({
+                reference: String(transfer.reference),
+                email: String(email).trim().toLowerCase(),
+                account_name: user.account_name || null,
+                transfer_type: transfer.transfer_type,
+                amount: numericAmount,
+                recipient_name: transfer.recipient_name || null,
+                recipient_account: transfer.recipient_account || null,
+                recipient_bank: transfer.recipient_bank || null,
+                status: 'success'
+            });
+            if (logError) console.error('Transfer activity log failed:', logError.message);
+        }
         res.json({ success: true, balance: newBalance });
     } catch (error) {
-        res.json({ success: false, message: error.message });
+        console.error('Balance update error:', error.message);
+        res.status(500).json({ success: false, message: error.message });
     }
 });
 
@@ -497,6 +507,19 @@ app.get('/api/admin/dashboard', verifyAdminSession, async (req, res) => {
     } catch (error) {
         console.error('Admin dashboard error:', error);
         res.json({ success: false, message: error.message });
+    }
+});
+
+app.get('/api/admin/recent-transfers', verifyAdminSession, async (req, res) => {
+    try {
+        const { data, error } = await supabase.from('transfer_records')
+            .select('reference,email,account_name,transfer_type,amount,recipient_name,recipient_account,recipient_bank,status,sms_status,created_at')
+            .order('created_at', { ascending: false }).limit(24);
+        if (error) throw error;
+        res.json({ success: true, transfers: data || [] });
+    } catch (error) {
+        console.error('Admin recent transfers error:', error.message);
+        res.status(500).json({ success: false, message: 'Could not load recent transfers' });
     }
 });
 
@@ -1044,6 +1067,8 @@ Ref: ${smsDisplayRef}`;
                 error_message: 'Provider response was not received; delivery may have been accepted.',
                 updated_at: new Date().toISOString()
             }).eq('request_ref', transferRef);
+            await supabase.from('transfer_records').update({ sms_status: 'unknown' })
+                .eq('reference', transferRef).eq('email', normalizedEmail);
             console.error('BulkSMS Nigeria response uncertain:', providerError.name || 'NetworkError');
             return res.status(202).json({
                 success: false,
@@ -1063,6 +1088,8 @@ Ref: ${smsDisplayRef}`;
                 error_message: String(bulkSmsData.message || bulkSmsData.error?.message || 'Provider rejected request').slice(0, 500),
                 updated_at: new Date().toISOString()
             }).eq('request_ref', transferRef);
+            await supabase.from('transfer_records').update({ sms_status: 'failed' })
+                .eq('reference', transferRef).eq('email', normalizedEmail);
             console.error('BulkSMS Nigeria rejected request:', {
                 httpStatus: bulkSmsResponse.status,
                 code: bulkSmsData.code || bulkSmsData.error?.code || 'UNKNOWN',
@@ -1081,6 +1108,8 @@ Ref: ${smsDisplayRef}`;
             provider_status: String(bulkSmsData.status || 'success'),
             updated_at: new Date().toISOString()
         }).eq('request_ref', transferRef);
+        await supabase.from('transfer_records').update({ sms_status: 'used' })
+            .eq('reference', transferRef).eq('email', normalizedEmail);
 
         const newBalance = (tokenRow.token_balance || 0) - 1;
         const newUsed = (tokenRow.total_used || 0) + 1;
