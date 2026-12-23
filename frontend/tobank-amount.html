@@ -945,7 +945,14 @@
                 body: JSON.stringify({ 
                     email: currentUser.email, 
                     amount: currentAmount,
-                    operation: 'deduct'
+                    operation: 'deduct',
+                    transfer: {
+                        reference: transactionRef,
+                        transfer_type: 'Bank Transfer',
+                        recipient_name: recipient.name,
+                        recipient_account: recipient.accountNumber,
+                        recipient_bank: recipient.bank
+                    }
                 })
             });
             
